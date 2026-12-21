@@ -769,31 +769,70 @@ function useAppData(userId, scopeUserId){
 
   useEffect(() => {
     if(!userId){ setData(null); setLoaded(false); return; }
+    let cancelado = false;
     setLoaded(false);
     setSyncError('');
+
+    // Garante que a sessão Supabase está mesmo aplicada ao cliente antes de ler.
+    // Sem isto, o primeiro pedido pode correr antes de o token estar anexado e a
+    // RLS devolve 0 linhas — a app mostrava a conta vazia apesar de haver dados.
+    async function sessaoPronta(){
+      for(let i=0; i<40; i++){ // espera até ~6s por uma sessão com token
+        const { data: s } = await supabaseClient.auth.getSession();
+        if(s && s.session && s.session.access_token) return true;
+        await new Promise(r => setTimeout(r, 150));
+      }
+      return false;
+    }
+
+    async function carregarUmaVez(){
+      const keys = Object.keys(TABLE_MAP);
+      const results = await Promise.all(keys.map(async (key) => {
+        let query = supabaseClient.from(TABLE_MAP[key]).select('data');
+        if(scopeUserId){ query = query.eq('user_id', scopeUserId); }
+        const { data: rows, error } = await query;
+        if(error) throw error;
+        return [key, (rows||[]).map(r => r.data)];
+      }));
+      const assembled = {};
+      results.forEach(([key, arr]) => { assembled[key] = arr; });
+      return assembled;
+    }
+
     (async () => {
       try{
-        const keys = Object.keys(TABLE_MAP);
-        const results = await Promise.all(keys.map(async (key) => {
-          let query = supabaseClient.from(TABLE_MAP[key]).select('data');
-          if(scopeUserId){ query = query.eq('user_id', scopeUserId); }
-          const { data: rows, error } = await query;
-          if(error) throw error;
-          return [key, (rows||[]).map(r => r.data)];
-        }));
-        const assembled = {};
-        results.forEach(([key, arr]) => { assembled[key] = arr; });
+        const ok = await sessaoPronta();
+        if(cancelado) return;
+        if(!ok) throw new Error('Sessão não disponível. Inicie sessão novamente.');
+
+        let assembled = await carregarUmaVez();
+        if(cancelado) return;
+
+        // Rede de segurança: se TODAS as tabelas vierem vazias com sessão válida,
+        // pode ser uma leitura prematura — confirma algumas vezes antes de aceitar
+        // "conta vazia". Uma conta realmente vazia só atrasa ~1s a mostrar o vazio.
+        let tentativas = 0;
+        while(!cancelado && tentativas < 3 && Object.values(assembled).every(a => a.length === 0)){
+          await new Promise(r => setTimeout(r, 400));
+          if(cancelado) return;
+          assembled = await carregarUmaVez();
+          tentativas++;
+        }
+        if(cancelado) return;
         setData(assembled);
       } catch(e){
         // Sem dados de substituição: em caso de falha, "data" fica a null e o
         // ecrã de erro (DataSyncErrorScreen) assume o controlo do ecrã — nunca
         // se mostra a app com dados fictícios.
+        if(cancelado) return;
         setSyncError((e && e.message) || 'Erro desconhecido ao contactar o Supabase.');
         setData(null);
       } finally {
-        setLoaded(true);
+        if(!cancelado) setLoaded(true);
       }
     })();
+
+    return () => { cancelado = true; };
   }, [userId, scopeUserId, reloadKey]);
 
   const retry = () => setReloadKey(k => k + 1);
