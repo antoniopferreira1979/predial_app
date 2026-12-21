@@ -896,6 +896,24 @@ function camposEmFalta(key, item){
   return req.filter(([k]) => { const v = item[k]; return v===undefined || v===null || String(v).trim()===''; }).map(([,label]) => label);
 }
 
+// Dependências em cascata ao apagar — só tabelas de transações/posições; NUNCA pessoas (inquilinos/proprietarios).
+const FILHOS_CONTRATO = ['pagamentos','fiadores','renovacoes','atualizacoes_renda'];
+const FILHOS_IMOVEL = ['contratos','titularidades','despesas','manutencoes','vistorias','lista_espera','acertos','documentos'];
+const NOMES_TABELAS = { contratos:'contrato(s)', pagamentos:'pagamento(s)', fiadores:'fiador(es)', renovacoes:'renovação(ões)', atualizacoes_renda:'atualização(ões) de renda', titularidades:'titularidade(s)', despesas:'despesa(s)', manutencoes:'manutenção(ões)', vistorias:'vistoria(s)', lista_espera:'registo(s) de lista de espera', acertos:'acerto(s)', documentos:'documento(s)' };
+// Lista {key,id} dos registos-filho a remover junto com o pai (não inclui o próprio pai).
+function filhosEmCascata(data, key, id){
+  const out = [];
+  const addDe = (tabela, pred) => (data[tabela]||[]).forEach(x => { if(x && pred(x)) out.push({ key: tabela, id: x.id }); });
+  if(key === 'contratos'){
+    FILHOS_CONTRATO.forEach(t => addDe(t, x => x.contratoId === id));
+  } else if(key === 'imoveis'){
+    const contratoIds = new Set((data.contratos||[]).filter(c => c && c.imovelId === id).map(c => c.id));
+    FILHOS_IMOVEL.forEach(t => addDe(t, x => x.imovelId === id));
+    FILHOS_CONTRATO.forEach(t => addDe(t, x => contratoIds.has(x.contratoId)));
+  }
+  return out;
+}
+
 async function persistUpsert(key, item, userId){
   const table = TABLE_MAP[key];
   if(!table) return;
@@ -1338,8 +1356,26 @@ function MainApp({userId, userEmail, onSignOut, proprietarioDisponivel, onSwitch
     persistUpsert(key, item, userId);
   };
   const remove = (key, id) => {
-    update(key, list => list.filter(x => x.id!==id));
-    persistDelete(key, id);
+    const filhos = filhosEmCascata(data, key, id);
+    if(key === 'imoveis' || key === 'contratos'){
+      let msg = 'Apagar este ' + (key==='imoveis' ? 'imóvel' : 'contrato') + '?';
+      if(filhos.length){
+        const cont = {};
+        filhos.forEach(f => { cont[f.key] = (cont[f.key]||0) + 1; });
+        const resumo = Object.entries(cont).map(([k,n]) => n + ' ' + (NOMES_TABELAS[k]||k)).join(', ');
+        msg += '\n\nIsto também vai apagar: ' + resumo + '.';
+      }
+      msg += '\n\nEsta ação não pode ser anulada.';
+      if(!window.confirm(msg)) return;
+    }
+    const todos = [...filhos, { key, id }];
+    const porTabela = {};
+    todos.forEach(e => { (porTabela[e.key] = porTabela[e.key] || []).push(e.id); });
+    Object.entries(porTabela).forEach(([k, ids]) => {
+      const setIds = new Set(ids);
+      update(k, list => list.filter(x => !setIds.has(x.id)));
+      ids.forEach(xid => persistDelete(k, xid));
+    });
   };
 
   const NAV = [
