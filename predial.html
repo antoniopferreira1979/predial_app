@@ -840,10 +840,50 @@ function useAppData(userId, scopeUserId){
   return [data, setData, loaded, syncError, retry];
 }
 
+/* ===== Normalização central de dados (consistência) ===== */
+// Converte vários formatos de mês para "AAAA-MM".
+function normalizarMes(v){
+  if(v==null) return v;
+  const s = String(v).trim();
+  let m;
+  if((m = s.match(/^(\d{4})[-\/](\d{1,2})$/))) return m[1] + '-' + m[2].padStart(2,'0');   // 2026-9, 2026/09
+  if((m = s.match(/^(\d{1,2})[-\/](\d{4})$/))) return m[2] + '-' + m[1].padStart(2,'0');   // 01/2026, 1-2026
+  return s; // formato desconhecido: deixa como está (as leituras toleram)
+}
+// Extrai o ano (AAAA) de um mesRef em qualquer formato.
+function anoDoMes(v){
+  const s = normalizarMes(v);
+  const m = s && String(s).match(/(\d{4})/);
+  return m ? m[1] : null;
+}
+// Número tolerante à vírgula decimal e a separador de milhares por ponto.
+function normalizarNumeroStr(v){
+  if(typeof v !== 'string') return v;
+  if(v.trim()==='' || v.indexOf(',')===-1) return v; // só mexe quando há vírgula
+  const limpo = v.replace(/\s/g,'').replace(/\.(?=\d{3}(\D|$))/g,'').replace(',', '.');
+  return isNaN(Number(limpo)) ? v : limpo;
+}
+const CAMPOS_NUMERICOS = ['valorPago','valorDevido','renda','caucao','caucaoValorDevolvido','custo','valor','percentagem','percentagemRetencao','valorAnterior','valorNovo','area','quartos','rendaMax','quartosMin','periodoRenovacaoMeses'];
+// Normaliza um registo antes de gravar: trim a textos, email em minúsculas,
+// NIF só-dígitos, mesRef em "AAAA-MM", números tolerantes à vírgula.
+function normalizarRegisto(item){
+  if(!item || typeof item !== 'object') return item;
+  const r = { ...item };
+  for(const k of Object.keys(r)){
+    if(typeof r[k] === 'string') r[k] = r[k].trim();
+  }
+  if(typeof r.email === 'string' && r.email) r.email = r.email.toLowerCase();
+  if(typeof r.nif === 'string' && r.nif) r.nif = r.nif.replace(/\D/g, '');
+  if(typeof r.mesRef === 'string' && r.mesRef) r.mesRef = normalizarMes(r.mesRef);
+  for(const k of CAMPOS_NUMERICOS){ r[k] = normalizarNumeroStr(r[k]); }
+  return r;
+}
+
 async function persistUpsert(key, item, userId){
   const table = TABLE_MAP[key];
   if(!table) return;
-  const { error } = await supabaseClient.from(table).upsert({ id: item.id, user_id: userId, data: item, updated_at: new Date().toISOString() });
+  const limpo = normalizarRegisto(item);
+  const { error } = await supabaseClient.from(table).upsert({ id: limpo.id, user_id: userId, data: limpo, updated_at: new Date().toISOString() });
   if(error) alert('Não foi possível guardar a alteração (' + error.message + '). Tente novamente.');
 }
 async function persistDelete(key, id){
@@ -1398,7 +1438,7 @@ function ProprietarioView({userId, userEmail, ownerUserId, meuNome, onSignOut, o
   const noRemove = () => {}; // Proprietário não pode remover
 
   const anosDisponiveis = [...new Set([
-    ...data.pagamentos.map(p=>p.mesRef ? p.mesRef.slice(0,4) : null),
+    ...data.pagamentos.map(p=>p.mesRef ? anoDoMes(p.mesRef) : null),
     ...data.despesas.map(d=>d.anoFiscal ? String(d.anoFiscal) : null),
   ].filter(Boolean))].sort((a,b)=>b-a);
 
@@ -2373,7 +2413,7 @@ function InquilinoForm({item, imoveis, onSave, onCancel}){
         <div className="field full"><label>Nome</label><input value={f.nome} onChange={e=>set('nome',e.target.value)} /></div>
         <div className="field"><label>NIF</label><input value={f.nif} onChange={e=>set('nif',e.target.value)} /><NifAviso nif={f.nif} /></div>
         <div className="field"><label>Telefone</label><input value={f.telefone} onChange={e=>set('telefone',e.target.value)} /></div>
-        <div className="field full"><label>Email</label><input value={f.email} onChange={e=>set('email',e.target.value)} /></div>
+        <div className="field full"><label>Email</label><input type="email" value={f.email} onChange={e=>set('email',e.target.value)} /></div>
         <div className="field"><label>Imóvel associado</label>
           <select value={f.imovelId} onChange={e=>set('imovelId',e.target.value)}>
             <option value="">—</option>
@@ -3108,7 +3148,7 @@ function FiadorForm({item, contratos, imoveis, onSave, onCancel}){
         <div className="field full"><label>Nome</label><input value={f.nome} onChange={e=>set('nome',e.target.value)} /></div>
         <div className="field"><label>NIF</label><input value={f.nif} onChange={e=>set('nif',e.target.value)} /><NifAviso nif={f.nif} /></div>
         <div className="field"><label>Telefone</label><input value={f.telefone} onChange={e=>set('telefone',e.target.value)} /></div>
-        <div className="field full"><label>Email</label><input value={f.email} onChange={e=>set('email',e.target.value)} /></div>
+        <div className="field full"><label>Email</label><input type="email" value={f.email} onChange={e=>set('email',e.target.value)} /></div>
         <div className="field full"><label>Morada</label><input value={f.morada} onChange={e=>set('morada',e.target.value)} /></div>
         <div className="field full"><label>Contrato afiançado</label>
           <select value={f.contratoId} onChange={e=>set('contratoId',e.target.value)}>
@@ -3215,7 +3255,7 @@ function PagamentoForm({item, contratos, imoveis, atualizacoesRenda, proprietari
             {contratos.map(c=><option key={c.id} value={c.id}>{label(c)}</option>)}
           </select>
         </div>
-        <div className="field"><label>Mês de referência</label><input placeholder="2026-09" value={f.mesRef} onChange={e=>set('mesRef',e.target.value)} /></div>
+        <div className="field"><label>Mês de referência</label><input type="month" value={f.mesRef} onChange={e=>set('mesRef',e.target.value)} /></div>
         <div className="field">
           <label>Valor devido (€)</label>
           <input type="number" value={f.valorDevido} onChange={e=>{set('valorDevido',e.target.value); setAutoFilled(false);}} />
@@ -4396,7 +4436,7 @@ function buildEvolucaoMensal(data, anoFiscal, filtroImovelId){
 
     data.pagamentos.forEach(p => {
       if(p.valorPago==='' || p.valorPago==null) return;
-      if(!p.mesRef || !p.mesRef.startsWith(String(anoFiscal))) return;
+      if(!p.mesRef || anoDoMes(p.mesRef) !== String(anoFiscal)) return;
       const contrato = contratosDoImovel.find(c=>c.id===p.contratoId);
       if(!contrato) return;
       const mesIdx = Number(p.mesRef.slice(5,7)) - 1;
@@ -4493,7 +4533,7 @@ function buildRelatorio(data, anoFiscal, filtroImovelId, filtroProprietario){
     const contratosDoImovel = data.contratos.filter(c=>c.imovelId===im.id);
     data.pagamentos.forEach(p => {
       if(p.valorPago==='' || p.valorPago==null) return; // só rendas efetivamente recebidas
-      if(!p.mesRef || !p.mesRef.startsWith(String(anoFiscal))) return;
+      if(!p.mesRef || anoDoMes(p.mesRef) !== String(anoFiscal)) return;
       const contrato = contratosDoImovel.find(c=>c.id===p.contratoId);
       if(!contrato) return;
       const calc = calcPagamentoValores(p, contrato);
@@ -4775,7 +4815,7 @@ function AcertoForm({item, nomes, onSave, onCancel}){
 
 function RelatorioFinanceiroView({data, lockedEmail}){
   const anosDisponiveis = [...new Set([
-    ...data.pagamentos.map(p=>p.mesRef ? p.mesRef.slice(0,4) : null),
+    ...data.pagamentos.map(p=>p.mesRef ? anoDoMes(p.mesRef) : null),
     ...data.despesas.map(d=>d.anoFiscal ? String(d.anoFiscal) : null),
   ].filter(Boolean))].sort((a,b)=>b-a);
   const anoAtual = String(new Date().getFullYear());
