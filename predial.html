@@ -645,7 +645,7 @@ function useSupabaseInit(){
       if(window.supabase && window.supabase.createClient){
         try{
           supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-            auth: { storage: safeAuthStorage(), persistSession: true, autoRefreshToken: true }
+            auth: { storage: safeAuthStorage(), persistSession: true, autoRefreshToken: true, flowType: 'pkce' }
           });
           setStatus('ready');
         } catch(e){
@@ -877,6 +877,23 @@ function normalizarRegisto(item){
   if(typeof r.mesRef === 'string' && r.mesRef) r.mesRef = normalizarMes(r.mesRef);
   for(const k of CAMPOS_NUMERICOS){ r[k] = normalizarNumeroStr(r[k]); }
   return r;
+}
+
+// Campos obrigatórios por tabela (apenas os essenciais, para evitar registos incompletos).
+const CAMPOS_OBRIGATORIOS = {
+  imoveis: [['nome','Nome / Referência']],
+  inquilinos: [['nome','Nome']],
+  proprietarios: [['nome','Nome do proprietário']],
+  contratos: [['imovelId','Imóvel'],['inquilinoId','Inquilino'],['dataInicio','Data de início'],['renda','Renda inicial']],
+  pagamentos: [['contratoId','Contrato'],['mesRef','Mês de referência']],
+  despesas: [['valor','Valor']],
+  fiadores: [['nome','Nome'],['contratoId','Contrato afiançado']],
+  manutencoes: [['imovelId','Imóvel']],
+  vistorias: [['imovelId','Imóvel']],
+};
+function camposEmFalta(key, item){
+  const req = CAMPOS_OBRIGATORIOS[key]; if(!req || !item) return [];
+  return req.filter(([k]) => { const v = item[k]; return v===undefined || v===null || String(v).trim()===''; }).map(([,label]) => label);
 }
 
 async function persistUpsert(key, item, userId){
@@ -1312,6 +1329,8 @@ function MainApp({userId, userEmail, onSignOut, proprietarioDisponivel, onSwitch
   const update = (key, fn) => setData(d => ({...d, [key]: fn(d[key])}));
 
   const addOrEdit = (key, item) => {
+    const faltam = camposEmFalta(key, item);
+    if(faltam.length){ alert('Preencha os campos obrigatórios: ' + faltam.join(', ') + '.'); return; }
     update(key, list => {
       const exists = list.some(x => x.id === item.id);
       return exists ? list.map(x => x.id===item.id ? item : x) : [...list, item];
@@ -1429,6 +1448,8 @@ function ProprietarioView({userId, userEmail, ownerUserId, meuNome, onSignOut, o
 
   const update = (key, fn) => setData(d => ({...d, [key]: fn(d[key])}));
   const addOrEdit = (key, item) => {
+    const faltam = camposEmFalta(key, item);
+    if(faltam.length){ alert('Preencha os campos obrigatórios: ' + faltam.join(', ') + '.'); return; }
     update(key, list => {
       const exists = list.some(x => x.id === item.id);
       return exists ? list.map(x => x.id===item.id ? item : x) : [...list, item];
@@ -1931,7 +1952,7 @@ function ImovelForm({item, proprietarios, onGerirProprietarios, onSave, onCancel
   return (
     <React.Fragment>
       <div className="form-grid">
-        <div className="field full"><label>Nome / Referência</label><input value={f.nome} onChange={e=>set('nome',e.target.value)} /></div>
+        <div className="field full"><label>Nome / Referência <span style={{color:'#c0392b'}}>*</span></label><input value={f.nome} onChange={e=>set('nome',e.target.value)} /></div>
         <div className="field full"><label>Morada</label><input value={f.morada} onChange={e=>set('morada',e.target.value)} /></div>
         <div className="field"><label>Tipo</label>
           <select value={f.tipo} onChange={e=>set('tipo',e.target.value)}>
@@ -2260,7 +2281,7 @@ function ProprietarioForm({item, imoveis, proprietariosExistentes, onSave, onCan
             {f.proprietarioId && <div style={{fontSize:11, color:'var(--gray)'}}>Reutiliza esta pessoa — os dados abaixo são dela e qualquer alteração aplica-se a todos os imóveis onde é proprietária.</div>}
           </div>
         )}
-        <div className="field"><label>Nome do proprietário</label><input value={f.nome} onChange={e=>set('nome',e.target.value)} /></div>
+        <div className="field"><label>Nome do proprietário <span style={{color:'#c0392b'}}>*</span></label><input value={f.nome} onChange={e=>set('nome',e.target.value)} /></div>
         <div className="field"><label>NIF</label><input value={f.nif} onChange={e=>set('nif',e.target.value)} /><NifAviso nif={f.nif} /></div>
         <div className="field"><label>Contacto</label><input value={f.contacto} onChange={e=>set('contacto',e.target.value)} /></div>
         <div className="field full">
@@ -2816,7 +2837,7 @@ function ContratoForm({item, imoveis, inquilinos, onSave, onCancel}){
         </div>
         <div className="field"><label>Data de início</label><input type="date" value={f.dataInicio} onChange={e=>set('dataInicio',e.target.value)} /></div>
         <div className="field"><label>Data de fim</label><input type="date" value={f.dataFim} onChange={e=>set('dataFim',e.target.value)} /></div>
-        <div className="field"><label>Renda inicial (€)</label><input type="number" value={f.renda} onChange={e=>set('renda',e.target.value)} /></div>
+        <div className="field"><label>Renda inicial (€) <span style={{color:'#c0392b'}}>*</span></label><input type="number" value={f.renda} onChange={e=>set('renda',e.target.value)} /></div>
         <div className="field"><label>Caução (€)</label><input type="number" value={f.caucao} onChange={e=>set('caucao',e.target.value)} /></div>
         <div className="field"><label>Estado da caução</label>
           <select value={f.caucaoEstado || 'Ativa'} onChange={e=>set('caucaoEstado', e.target.value)}>
@@ -3255,7 +3276,7 @@ function PagamentoForm({item, contratos, imoveis, atualizacoesRenda, proprietari
             {contratos.map(c=><option key={c.id} value={c.id}>{label(c)}</option>)}
           </select>
         </div>
-        <div className="field"><label>Mês de referência</label><input type="month" value={f.mesRef} onChange={e=>set('mesRef',e.target.value)} /></div>
+        <div className="field"><label>Mês de referência <span style={{color:'#c0392b'}}>*</span></label><input type="month" value={f.mesRef} onChange={e=>set('mesRef',e.target.value)} /></div>
         <div className="field">
           <label>Valor devido (€)</label>
           <input type="number" value={f.valorDevido} onChange={e=>{set('valorDevido',e.target.value); setAutoFilled(false);}} />
