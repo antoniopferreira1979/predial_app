@@ -503,6 +503,11 @@ const addMonthsToDate = (v, months) => {
   d.setMonth(d.getMonth() + Number(months||0));
   return d.toISOString().slice(0,10);
 };
+// Soft-delete: marca um registo como apagado em vez de o remover. Os registos
+// apagados são filtrados das listas e totais ativos (no carregamento) e ficam
+// recuperáveis na vista "Apagados". A coluna gerada `apagado` na BD espelha isto.
+function marcarApagado(item, email){ return {...item, apagado:true, apagadoEm: todayISO(), apagadoPor: email||''}; }
+function desmarcarApagado(item){ const r = {...item}; delete r.apagado; delete r.apagadoEm; delete r.apagadoPor; return r; }
 
 // Valida o formato de um NIF português (9 dígitos + dígito de controlo, algoritmo
 // oficial módulo 11). Um NIF vazio é considerado válido — o campo é opcional em
@@ -827,7 +832,7 @@ function useAppData(userId, scopeUserId){
         if(scopeUserId){ query = query.eq('user_id', scopeUserId); }
         const { data: rows, error } = await query;
         if(error) throw error;
-        return [key, (rows||[]).map(r => r.data)];
+        return [key, (rows||[]).map(r => r.data).filter(x => x && !x.apagado)];
       }));
       const assembled = {};
       results.forEach(([key, arr]) => { assembled[key] = arr; });
@@ -1390,19 +1395,34 @@ function MainApp({userId, userEmail, onSignOut, proprietarioDisponivel, onSwitch
     });
     persistUpsert(key, item, userId);
   };
+  // "Remover" normal = SOFT-DELETE: marca como apagado (cascata para imóveis/
+  // contratos). O registo sai das listas/totais ativos mas fica recuperável na
+  // vista "Apagados". Nada é removido de facto.
   const remove = (key, id) => {
-    const filhos = filhosEmCascata(data, key, id);
-    if(key === 'imoveis' || key === 'contratos'){
-      let msg = 'Apagar este ' + (key==='imoveis' ? 'imóvel' : 'contrato') + '?';
-      if(filhos.length){
-        const cont = {};
-        filhos.forEach(f => { cont[f.key] = (cont[f.key]||0) + 1; });
-        const resumo = Object.entries(cont).map(([k,n]) => n + ' ' + (NOMES_TABELAS[k]||k)).join(', ');
-        msg += '\n\nIsto também vai apagar: ' + resumo + '.';
-      }
-      msg += '\n\nEsta ação não pode ser anulada.';
-      if(!window.confirm(msg)) return;
+    const it = (data[key]||[]).find(x => x.id===id);
+    if(!it) return;
+    const filhos = (key==='imoveis' || key==='contratos') ? filhosEmCascata(data, key, id) : [];
+    let msg = 'Marcar como apagado?';
+    if(filhos.length){
+      const cont = {};
+      filhos.forEach(f => { cont[f.key] = (cont[f.key]||0) + 1; });
+      msg += '\n\nTambém marca: ' + Object.entries(cont).map(([k,n]) => n + ' ' + (NOMES_TABELAS[k]||k)).join(', ') + '.';
     }
+    msg += '\n\nFica recuperável em "Apagados".';
+    if(!window.confirm(msg)) return;
+    const alvos = [{ key, id }, ...filhos];
+    const porTabela = {};
+    alvos.forEach(e => { (porTabela[e.key] = porTabela[e.key] || []).push(e.id); });
+    Object.entries(porTabela).forEach(([k, ids]) => {
+      const setIds = new Set(ids);
+      const itens = (data[k]||[]).filter(x => setIds.has(x.id));
+      update(k, list => list.filter(x => !setIds.has(x.id)));
+      itens.forEach(x => persistUpsert(k, marcarApagado(x, userEmail), userId));
+    });
+  };
+  // Apagar definitivo (hard-delete em cascata) — só a partir da vista "Apagados".
+  const removeHard = (key, id) => {
+    const filhos = filhosEmCascata(data, key, id);
     const todos = [...filhos, { key, id }];
     const porTabela = {};
     todos.forEach(e => { (porTabela[e.key] = porTabela[e.key] || []).push(e.id); });
@@ -1429,6 +1449,7 @@ function MainApp({userId, userEmail, onSignOut, proprietarioDisponivel, onSwitch
     {id:'documentos', label:'Documentos', icon:'📁'},
     {id:'relatorio', label:'Relatório Financeiro', icon:'📈'},
     {id:'acertos', label:'Acerto de Contas - Despesas', icon:'🤝'},
+    {id:'apagados', label:'Apagados', icon:'🗑️'},
   ];
 
   const counts = {
@@ -1496,6 +1517,7 @@ function MainApp({userId, userEmail, onSignOut, proprietarioDisponivel, onSwitch
         {view==='documentos' && <DocumentosView data={data} addOrEdit={addOrEdit} remove={remove} modal={modal} setModal={setModal} />}
         {view==='relatorio' && <RelatorioFinanceiroView data={data} />}
         {view==='acertos' && <AcertoContasView data={data} addOrEdit={addOrEdit} remove={remove} modal={modal} setModal={setModal} canRegister={true} canRemove={true} />}
+        {view==='apagados' && <ApagadosView scopeUserId={userId} userEmail={userEmail} canHardDelete={true} onChanged={retry} />}
       </main>
     </div>
   );
@@ -1503,6 +1525,69 @@ function MainApp({userId, userEmail, onSignOut, proprietarioDisponivel, onSwitch
 
 /* ============================== Dashboard ============================== */
 /* ============================== Painel de Proprietário (só leitura + registo de despesas/manutenção) ============================== */
+/* ============================== Apagados (reciclagem / soft-delete) ============================== */
+function ApagadosView({scopeUserId, userEmail, canHardDelete, onChanged}){
+  const [itens, setItens] = useState(null); // [{key, row}]
+  const [busy, setBusy] = useState(false);
+
+  const carregar = async () => {
+    const keys = Object.keys(TABLE_MAP);
+    const res = await Promise.all(keys.map(async (key) => {
+      let q = supabaseClient.from(TABLE_MAP[key]).select('data').eq('apagado', true);
+      if(scopeUserId){ q = q.eq('user_id', scopeUserId); }
+      const { data: rows } = await q;
+      return (rows||[]).map(r => ({key, row:r.data}));
+    }));
+    setItens(res.flat());
+  };
+  useEffect(() => { carregar(); }, [scopeUserId]);
+
+  const descricao = (row) => {
+    for(const c of ['nome','descricao','titulo','mesRef','categoria','nif']){ if(row[c]) return String(row[c]); }
+    return row.id || '';
+  };
+  const restaurar = async (key, row) => {
+    setBusy(true);
+    try{ await persistUpsert(key, desmarcarApagado(row), scopeUserId); setItens(l => l.filter(x => !(x.key===key && x.row.id===row.id))); if(onChanged) onChanged(); }
+    catch(e){ alert('Não foi possível restaurar: ' + ((e&&e.message)||'erro')); }
+    setBusy(false);
+  };
+  const apagarDefinitivo = async (key, row) => {
+    if(!window.confirm('Apagar DEFINITIVAMENTE este registo? Esta ação não pode ser anulada.')) return;
+    setBusy(true);
+    try{ await persistDelete(key, row.id); setItens(l => l.filter(x => !(x.key===key && x.row.id===row.id))); }
+    catch(e){ alert('Não foi possível apagar: ' + ((e&&e.message)||'erro')); }
+    setBusy(false);
+  };
+
+  return (
+    <PageShell title="Apagados" subtitle="Registos marcados como apagados — recuperáveis. Não contam nos totais nem aparecem nas listas ativas.">
+      {itens===null && <div className="empty">A carregar…</div>}
+      {itens && itens.length===0 && <div className="empty">Não há registos apagados.</div>}
+      {itens && itens.length>0 && (
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Tipo</th><th>Descrição</th><th>Apagado em</th><th></th></tr></thead>
+            <tbody>
+              {itens.map(({key,row}) => (
+                <tr key={key+':'+row.id}>
+                  <td>{NOMES_TABELAS[TABLE_MAP[key]] || key}</td>
+                  <td style={{fontWeight:600}}>{descricao(row)}</td>
+                  <td style={{fontSize:12, color:'var(--gray)'}}>{row.apagadoEm ? fmtDate(row.apagadoEm) : '—'}{row.apagadoPor ? (' · ' + row.apagadoPor) : ''}</td>
+                  <td style={{textAlign:'right', whiteSpace:'nowrap'}}>
+                    <button className="btn btn-ghost btn-sm" disabled={busy} onClick={()=>restaurar(key,row)}>Restaurar</button>
+                    {canHardDelete && <button className="btn btn-danger-ghost btn-sm" disabled={busy} style={{marginLeft:6}} onClick={()=>apagarDefinitivo(key,row)}>Apagar definitivo</button>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </PageShell>
+  );
+}
+
 function ProprietarioView({userId, userEmail, ownerUserId, meuNome, onSignOut, onSwitchToAdmin}){
   const [data, setData, loaded, syncError, retry] = useAppData(userId, ownerUserId);
   const [view, setView] = useState('resumo');
@@ -1527,7 +1612,31 @@ function ProprietarioView({userId, userEmail, ownerUserId, meuNome, onSignOut, o
     });
     persistUpsert(key, item, ownerUserId); // grava na conta do Administrador, não na minha
   };
-  const noRemove = () => {}; // Proprietário não pode remover
+  // Soft-delete (coproprietário): marca como apagado e grava na conta do
+  // Administrador. Nunca apaga de facto (sem permissão de DELETE); fica
+  // recuperável em "Apagados". Cascata só para contratos (cujos filhos o
+  // coproprietário também pode escrever).
+  const removeSoft = (key, id) => {
+    const it = (data[key]||[]).find(x => x.id===id);
+    if(!it) return;
+    const filhos = (key==='contratos') ? filhosEmCascata(data, key, id) : [];
+    let msg = 'Marcar como apagado?';
+    if(filhos.length){
+      const cont = {}; filhos.forEach(f => { cont[f.key] = (cont[f.key]||0) + 1; });
+      msg += '\n\nTambém marca: ' + Object.entries(cont).map(([k,n]) => n + ' ' + (NOMES_TABELAS[k]||k)).join(', ') + '.';
+    }
+    msg += '\n\nFica recuperável em "Apagados".';
+    if(!window.confirm(msg)) return;
+    const alvos = [{ key, id }, ...filhos];
+    const porTabela = {};
+    alvos.forEach(e => { (porTabela[e.key] = porTabela[e.key] || []).push(e.id); });
+    Object.entries(porTabela).forEach(([k, ids]) => {
+      const setIds = new Set(ids);
+      const itens = (data[k]||[]).filter(x => setIds.has(x.id));
+      update(k, list => list.filter(x => !setIds.has(x.id)));
+      itens.forEach(x => persistUpsert(k, marcarApagado(x, userEmail), ownerUserId));
+    });
+  };
 
   const anosDisponiveis = [...new Set([
     ...data.pagamentos.map(p=>p.mesRef ? anoDoMes(p.mesRef) : null),
@@ -1547,11 +1656,17 @@ function ProprietarioView({userId, userEmail, ownerUserId, meuNome, onSignOut, o
   const NAV = [
     {id:'resumo', label:'Resumo', icon:'🏛'},
     {id:'imoveis', label:'Os Meus Imóveis', icon:'🏠'},
+    {id:'inquilinos', label:'Inquilinos', icon:'👤'},
+    {id:'contratos', label:'Contratos', icon:'📄'},
+    {id:'fiadores', label:'Fiadores', icon:'🛡️'},
     {id:'pagamentos', label:'Pagamentos', icon:'€'},
-    {id:'despesas', label:'Despesas', icon:'📊'},
     {id:'manutencao', label:'Manutenção', icon:'🔧'},
+    {id:'vistorias', label:'Vistorias', icon:'📷'},
+    {id:'despesas', label:'Despesas', icon:'📊'},
+    {id:'documentos', label:'Documentos', icon:'📁'},
     {id:'relatorio', label:'Relatório Financeiro', icon:'📈'},
     {id:'acertos', label:'Acerto de Contas - Despesas', icon:'🤝'},
+    {id:'apagados', label:'Apagados', icon:'🗑️'},
   ];
 
   return (
@@ -1658,16 +1773,36 @@ function ProprietarioView({userId, userEmail, ownerUserId, meuNome, onSignOut, o
           </PageShell>
         )}
 
-        {view==='pagamentos' && (
-          <PagamentosView data={data} addOrEdit={addOrEdit} remove={noRemove} modal={modal} setModal={setModal} canEdit={false} />
+        {view==='inquilinos' && (
+          <InquilinosView data={data} addOrEdit={addOrEdit} remove={removeSoft} modal={modal} setModal={setModal} />
         )}
 
-        {view==='despesas' && (
-          <DespesasView data={data} addOrEdit={addOrEdit} remove={noRemove} modal={modal} setModal={setModal} userEmail={userEmail} userLabel={meuNome||userEmail} canEdit={false} />
+        {view==='contratos' && (
+          <ContratosView data={data} addOrEdit={addOrEdit} remove={removeSoft} modal={modal} setModal={setModal} />
+        )}
+
+        {view==='fiadores' && (
+          <FiadoresView data={data} addOrEdit={addOrEdit} remove={removeSoft} modal={modal} setModal={setModal} />
+        )}
+
+        {view==='pagamentos' && (
+          <PagamentosView data={data} addOrEdit={addOrEdit} remove={removeSoft} modal={modal} setModal={setModal} canEdit={true} />
         )}
 
         {view==='manutencao' && (
-          <ManutencaoView data={data} addOrEdit={addOrEdit} remove={noRemove} modal={modal} setModal={setModal} userEmail={userEmail} userLabel={meuNome||userEmail} canEdit={false} />
+          <ManutencaoView data={data} addOrEdit={addOrEdit} remove={removeSoft} modal={modal} setModal={setModal} userEmail={userEmail} userLabel={meuNome||userEmail} canEdit={true} />
+        )}
+
+        {view==='vistorias' && (
+          <VistoriasView data={data} addOrEdit={addOrEdit} remove={removeSoft} modal={modal} setModal={setModal} />
+        )}
+
+        {view==='despesas' && (
+          <DespesasView data={data} addOrEdit={addOrEdit} remove={removeSoft} modal={modal} setModal={setModal} userEmail={userEmail} userLabel={meuNome||userEmail} canEdit={true} />
+        )}
+
+        {view==='documentos' && (
+          <DocumentosView data={data} addOrEdit={addOrEdit} remove={removeSoft} modal={modal} setModal={setModal} />
         )}
 
         {view==='relatorio' && (
@@ -1675,7 +1810,11 @@ function ProprietarioView({userId, userEmail, ownerUserId, meuNome, onSignOut, o
         )}
 
         {view==='acertos' && (
-          <AcertoContasView data={data} addOrEdit={addOrEdit} remove={noRemove} modal={modal} setModal={setModal} lockedEmail={userEmail} canRegister={true} canRemove={false} />
+          <AcertoContasView data={data} addOrEdit={addOrEdit} remove={removeSoft} modal={modal} setModal={setModal} lockedEmail={userEmail} canRegister={true} canRemove={true} />
+        )}
+
+        {view==='apagados' && (
+          <ApagadosView scopeUserId={ownerUserId} userEmail={userEmail} canHardDelete={false} onChanged={retry} />
         )}
       </main>
     </div>
