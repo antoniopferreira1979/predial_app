@@ -583,6 +583,22 @@ const ESTADOS_WAITLIST = ['Ativo','Contactado','Convertido','Inativo'];
 const ESTADOS_CAUCAO = ['Ativa','Devolvida','Retida'];
 const MESES_ABREV = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 
+// Coeficientes oficiais de atualização anual de renda, publicados pelo INE por
+// aviso no Diário da República (art. 24.º da Lei 6/2006 / art. 1077.º CC).
+// ATUALIZAR quando o INE publicar o novo coeficiente (até 30 de outubro de cada
+// ano). Fontes dos avisos: 2027 Aviso 24199/2026/2; 2026 Aviso 23174/2025/2;
+// 2025 Aviso 23099/2024/2; 2024 Aviso 20980-A/2023; 2023 Lei 19/2022 (travão);
+// 2022 Aviso do INE. O coeficiente é o TETO: o senhorio pode aplicar menos.
+const COEFICIENTES_RENDA = {
+  2022: 1.0043,
+  2023: 1.02,
+  2024: 1.0694,
+  2025: 1.0216,
+  2026: 1.0224,
+  2027: 1.0256,
+};
+const ORIGENS_ATUALIZACAO = ['Acordo', 'INE', 'Outra'];
+
 /* ============================== Configuração do Supabase ============================== */
 // Substitua estes dois valores pelos do seu projeto Supabase:
 // Project Settings → API → Project URL / anon public key
@@ -1693,6 +1709,35 @@ function Dashboard({data, setView}){
     .filter(x => x.aviso && x.aviso.dias <= 120)
     .sort((a,b) => a.aviso.dias - b.aviso.dias);
 
+  // Cauções por devolver: contrato terminado (data de fim ultrapassada) ou
+  // rescindido, com caução ainda marcada como "Ativa" e valor > 0. Depois do
+  // fim do contrato a caução deve ser devolvida (ou retida, se houver motivo).
+  const caucoesPorDevolver = data.contratos.filter(c => {
+    const est = estadoContrato(c);
+    const terminado = c.rescindido || est.label==='Terminado';
+    const caucaoAtiva = !c.caucaoEstado || c.caucaoEstado==='Ativa';
+    return terminado && caucaoAtiva && Number(c.caucao||0) > 0;
+  });
+
+  // Fim de contrato a aproximar-se: contratos não rescindidos a terminar nos
+  // próximos 60 dias (ou terminados há pouco e ainda por renovar/rescindir).
+  const contratosAExpirar = data.contratos
+    .filter(c => !c.rescindido && c.dataFim)
+    .map(c => ({c, dias: daysUntil(c.dataFim)}))
+    .filter(x => x.dias!==null && x.dias <= 60 && x.dias >= -30)
+    .sort((a,b) => a.dias - b.dias);
+
+  // Vistoria periódica em atraso (heurística, sem campo de periodicidade):
+  // imóvel ocupado sem nenhuma vistoria do tipo "Periódica" nos últimos 12 meses.
+  const ultimaVistoriaPeriodica = {};
+  (data.vistorias||[]).filter(v=>v.tipo==='Periódica' && v.data).forEach(v=>{
+    if(!ultimaVistoriaPeriodica[v.imovelId] || v.data > ultimaVistoriaPeriodica[v.imovelId]) ultimaVistoriaPeriodica[v.imovelId] = v.data;
+  });
+  const imoveisSemVistoria = imoveisAtivos
+    .filter(i => i.estado==='Ocupado')
+    .map(i => { const ultima = ultimaVistoriaPeriodica[i.id] || null; return {i, ultima, dias: ultima ? daysUntil(ultima) : null}; })
+    .filter(x => x.ultima===null || x.dias < -365);
+
   return (
     <React.Fragment>
       <div className="topbar">
@@ -1733,6 +1778,60 @@ function Dashboard({data, setView}){
 
         <div className="dash-grid">
           <div>
+            {caucoesPorDevolver.length>0 && (
+              <div className="panel">
+                <h3>Cauções por devolver <span className="muted">contrato terminado</span></h3>
+                {caucoesPorDevolver.map(c=>{
+                  const im = imovelOf(c.imovelId);
+                  return (
+                    <div className="list-row" key={c.id}>
+                      <div>
+                        <div className="t1">{im ? im.nome : c.imovelId}</div>
+                        <div className="t2">Caução de {fmtEUR(c.caucao)} · contrato {c.rescindido ? 'rescindido' : 'terminado'}{c.dataFim ? (' · fim ' + fmtDate(c.dataFim)) : ''}</div>
+                      </div>
+                      <Tag kind="amber">por devolver</Tag>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {contratosAExpirar.length>0 && (
+              <div className="panel">
+                <h3>Fim de contrato a aproximar <span className="muted">próximos 60 dias</span></h3>
+                {contratosAExpirar.map(({c, dias})=>{
+                  const im = imovelOf(c.imovelId);
+                  const atrasado = dias < 0;
+                  const kind = (dias<=15) ? 'rust' : 'amber';
+                  const label = atrasado ? ('terminou há ' + Math.abs(dias) + ' dias') : (dias===0 ? 'termina hoje' : ('em ' + dias + ' dias'));
+                  return (
+                    <div className="list-row" key={c.id}>
+                      <div>
+                        <div className="t1">{im ? im.nome : c.imovelId}</div>
+                        <div className="t2">Contrato até {fmtDate(c.dataFim)}</div>
+                      </div>
+                      <Tag kind={kind}>{label}</Tag>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {imoveisSemVistoria.length>0 && (
+              <div className="panel">
+                <h3>Vistoria periódica em atraso <span className="muted">imóvel ocupado · +12 meses</span></h3>
+                {imoveisSemVistoria.map(({i, ultima})=>(
+                  <div className="list-row" key={i.id}>
+                    <div>
+                      <div className="t1">{i.nome}</div>
+                      <div className="t2">{ultima ? ('Última vistoria periódica em ' + fmtDate(ultima)) : 'Sem vistoria periódica registada'}</div>
+                    </div>
+                    <Tag kind="amber">vistoriar</Tag>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {avisosProximos.length>0 && (
               <div className="panel">
                 <h3>Prazos de oposição à renovação <span className="muted">aviso prévio a aproximar-se</span></h3>
@@ -2580,9 +2679,31 @@ function ContratosView({data, addOrEdit, remove, modal, setModal}){
     setModal(null);
   };
 
+  // Gera o pagamento pendente do MÊS ATUAL para um contrato, se ainda não
+  // existir e o contrato estiver ativo. Não preenche meses passados (decisão:
+  // só a partir de hoje). Complementa o gerador automático do início do mês,
+  // cobrindo contratos criados/renovados a meio do mês (que de outra forma só
+  // apareceriam na sessão seguinte).
+  const gerarRendaMesAtual = (contrato) => {
+    const est = estadoContrato(contrato);
+    if(est.label!=='Ativo' && est.label!=='A Expirar') return;
+    const hoje = new Date();
+    const anoMes = hoje.getFullYear() + '-' + String(hoje.getMonth()+1).padStart(2,'0');
+    if(data.pagamentos.some(p=>p.contratoId===contrato.id && p.mesRef===anoMes)) return;
+    const renda = rendaAtual(contrato.id, contrato.renda, data.atualizacoesRenda);
+    addOrEdit('pagamentos', {
+      id: uid('PG'), contratoId: contrato.id, mesRef: anoMes,
+      valorDevido: renda, dataVencimento: anoMes + '-08',
+      dataPagamento: '', valorPago: '',
+      notas: 'Gerado ao criar/renovar o contrato',
+    });
+  };
+
   const saveRenovacao = (contrato, formData) => {
     addOrEdit('renovacoes', formData);
-    addOrEdit('contratos', {...contrato, dataFim: formData.novaDataFim});
+    const renovado = {...contrato, dataFim: formData.novaDataFim};
+    addOrEdit('contratos', renovado);
+    gerarRendaMesAtual(renovado);
     setModal(null);
   };
 
@@ -2703,7 +2824,7 @@ function ContratosView({data, addOrEdit, remove, modal, setModal}){
                         <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:8}}>
                           <div style={{fontWeight:700, fontSize:13}}>Histórico de atualizações de renda</div>
                           {!c.rescindido && (
-                            <button className="btn btn-ghost btn-sm" onClick={()=>setModal({type:'atualizacaoRenda', item:{id:uid('AR'), contratoId:c.id, data:todayISO(), valorAnterior:renda, valorNovo:'', motivo:''}})}>+ Registar atualização</button>
+                            <button className="btn btn-ghost btn-sm" onClick={()=>setModal({type:'atualizacaoRenda', item:{id:uid('AR'), contratoId:c.id, data:todayISO(), valorAnterior:renda, valorNovo:'', motivo:'', origem:'Acordo'}})}>+ Registar atualização</button>
                           )}
                         </div>
                         {historico.length===0 && <div style={{fontSize:12.5, color:'var(--gray)', marginBottom:16}}>Sem atualizações registadas — renda inicial de {fmtEUR(c.renda)} em vigor.</div>}
@@ -2823,13 +2944,13 @@ function ContratosView({data, addOrEdit, remove, modal, setModal}){
 
       {modal && modal.type==='contrato' && (
         <Modal title={data.contratos.some(x=>x.id===modal.item.id) ? 'Editar contrato' : 'Novo contrato'} onClose={()=>setModal(null)}>
-          <ContratoForm item={modal.item} imoveis={data.imoveis} inquilinos={data.inquilinos} onSave={(it)=>{addOrEdit('contratos',it); setModal(null);}} onCancel={()=>setModal(null)} />
+          <ContratoForm item={modal.item} imoveis={data.imoveis} inquilinos={data.inquilinos} onSave={(it)=>{const novo=!data.contratos.some(x=>x.id===it.id); addOrEdit('contratos',it); if(novo) gerarRendaMesAtual(it); setModal(null);}} onCancel={()=>setModal(null)} />
         </Modal>
       )}
 
       {modal && modal.type==='atualizacaoRenda' && (
         <Modal title="Registar atualização de renda" onClose={()=>setModal(null)}>
-          <AtualizacaoRendaForm item={modal.item} onSave={saveAtualizacao} onCancel={()=>setModal(null)} />
+          <AtualizacaoRendaForm item={modal.item} contrato={data.contratos.find(c=>c.id===modal.item.contratoId)} historico={data.atualizacoesRenda} onSave={saveAtualizacao} onCancel={()=>setModal(null)} />
         </Modal>
       )}
 
@@ -2953,27 +3074,107 @@ function RenovacaoForm({item, onSave, onCancel}){
   );
 }
 
-function AtualizacaoRendaForm({item, onSave, onCancel}){
-  const [f, setF] = useState(item);
+function AtualizacaoRendaForm({item, contrato, historico, onSave, onCancel}){
+  const [f, setF] = useState({origem:'Acordo', ...item});
+  // Modo de atualização: assistente INE, alteração manual por acordo, ou manter
+  // a renda (registar o não-aumento). A atualização é um direito, não uma
+  // obrigação — nada é forçado e o campo do novo valor fica sempre editável.
+  const anosCoef = Object.keys(COEFICIENTES_RENDA).map(Number).sort((a,b)=>b-a);
+  const anoAtual = new Date().getFullYear();
+  const [modo, setModo] = useState('ine');
+  const [anoCoef, setAnoCoef] = useState(COEFICIENTES_RENDA[anoAtual] ? anoAtual : anosCoef[0]);
   const set = (k,v)=>setF(s=>({...s,[k]:v}));
-  const variacao = (f.valorNovo!=='' && f.valorAnterior!=='') ? Number(f.valorNovo) - Number(f.valorAnterior) : null;
+
+  const round2 = (x) => Math.round(Number(x)*100)/100;
+  const coef = COEFICIENTES_RENDA[anoCoef];
+  const base = Number(f.valorAnterior||0);
+  const sugerido = (base>0 && coef) ? round2(base*coef) : null;
+  const variacao = (f.valorNovo!=='' && f.valorNovo!=null && f.valorAnterior!=='' && f.valorAnterior!=null) ? Number(f.valorNovo) - Number(f.valorAnterior) : null;
+
+  const aplicarCoeficiente = () => {
+    if(sugerido===null) return;
+    setF(s=>({...s, valorNovo: sugerido, origem:'INE', motivo: 'Atualização anual INE ' + anoCoef + ' (coeficiente ' + String(coef).replace('.',',') + ')'}));
+  };
+  const escolherModo = (m) => {
+    setModo(m);
+    if(m==='manter'){
+      setF(s=>({...s, valorNovo: s.valorAnterior, origem:'Outra', motivo: s.motivo || 'Mantida a renda (sem atualização neste ano)'}));
+    } else if(m==='manual'){
+      setF(s=>({...s, origem: (s.origem==='INE' ? 'Acordo' : s.origem)}));
+    }
+  };
+
+  // Avisos legais (não bloqueiam a gravação). A 1.ª atualização só pode ser
+  // exigida 1 ano após o início do contrato; as seguintes 1 ano após a última.
+  const historicoContrato = (historico||[]).filter(a=>a.contratoId===f.contratoId && a.data).sort((a,b)=>a.data.localeCompare(b.data));
+  const ultimaData = historicoContrato.length ? historicoContrato[historicoContrato.length-1].data : (contrato ? contrato.dataInicio : '');
+  const baseLabel = historicoContrato.length ? 'a última atualização' : 'o início do contrato';
+  const umAnoDepois = ultimaData ? addMonthsToDate(ultimaData, 12) : '';
+  const cedoDemais = umAnoDepois && f.data && f.data < umAnoDepois;
+
+  const btnStyle = (ativo) => ({flex:1, padding:'8px 10px', borderRadius:7, cursor:'pointer', fontSize:12.5, fontWeight:600, border:'1px solid var(--line)', background: ativo ? 'var(--ink)' : 'var(--paper)', color: ativo ? '#fff' : 'var(--gray)'});
+
   return (
     <React.Fragment>
+      <div style={{display:'flex', gap:8, marginBottom:14}}>
+        <button type="button" style={btnStyle(modo==='ine')} onClick={()=>escolherModo('ine')}>Coeficiente INE</button>
+        <button type="button" style={btnStyle(modo==='manual')} onClick={()=>escolherModo('manual')}>Manual (acordo)</button>
+        <button type="button" style={btnStyle(modo==='manter')} onClick={()=>escolherModo('manter')}>Manter a renda</button>
+      </div>
+
+      {modo==='ine' && (
+        <div style={{background:'var(--limestone)', border:'1px solid var(--line)', borderRadius:9, padding:12, marginBottom:14}}>
+          <div style={{display:'flex', gap:10, alignItems:'flex-end', flexWrap:'wrap'}}>
+            <div className="field" style={{margin:0}}>
+              <label>Ano do coeficiente</label>
+              <select value={anoCoef} onChange={e=>setAnoCoef(Number(e.target.value))}>
+                {anosCoef.map(a=><option key={a} value={a}>{a}</option>)}
+              </select>
+            </div>
+            <div style={{fontSize:13}}>
+              <div style={{color:'var(--gray)', fontSize:11.5}}>Coeficiente {anoCoef}</div>
+              <div style={{fontWeight:700}}>{coef ? String(coef).replace('.',',') : '—'} <span style={{color:'var(--gray)', fontWeight:400}}>(+{coef ? ((coef-1)*100).toFixed(2).replace('.',',') : '—'}%)</span></div>
+            </div>
+            <div style={{fontSize:13}}>
+              <div style={{color:'var(--gray)', fontSize:11.5}}>Renda sugerida</div>
+              <div style={{fontWeight:700}}>{sugerido!==null ? fmtEUR(sugerido) : '—'}</div>
+            </div>
+            <button type="button" className="btn btn-primary btn-sm" disabled={sugerido===null} onClick={aplicarCoeficiente}>Aplicar</button>
+          </div>
+          <div style={{fontSize:11.5, color:'var(--gray)', marginTop:8}}>O coeficiente é o limite máximo legal — pode aplicar um valor mais baixo. O campo do novo valor fica editável depois de aplicar.</div>
+        </div>
+      )}
+
       <div className="form-grid">
         <div className="field"><label>Data da atualização</label><input type="date" value={f.data} onChange={e=>set('data',e.target.value)} /></div>
         <div className="field"><label>Valor anterior (€)</label><input type="number" value={f.valorAnterior} onChange={e=>set('valorAnterior',e.target.value)} /></div>
-        <div className="field"><label>Novo valor (€)</label><input type="number" value={f.valorNovo} onChange={e=>set('valorNovo',e.target.value)} /></div>
+        <div className="field"><label>Novo valor (€)</label><input type="number" value={f.valorNovo} disabled={modo==='manter'} onChange={e=>set('valorNovo',e.target.value)} /></div>
         <div className="field">
           <label>Variação</label>
           <div style={{padding:'8px 10px', background:'var(--limestone)', borderRadius:7, fontWeight:700, color: variacao>0 ? 'var(--verdigris)' : (variacao<0 ? 'var(--rust)' : 'var(--gray)')}}>
             {variacao===null ? '—' : (variacao>0?'+':'') + fmtEUR(variacao)}
           </div>
         </div>
+        <div className="field"><label>Origem</label>
+          <select value={f.origem||'Acordo'} onChange={e=>set('origem',e.target.value)}>
+            {ORIGENS_ATUALIZACAO.map(o=><option key={o} value={o}>{o}</option>)}
+          </select>
+        </div>
         <div className="field full"><label>Motivo (ex: atualização anual, negociação com inquilino…)</label><input value={f.motivo} onChange={e=>set('motivo',e.target.value)} /></div>
       </div>
+
+      <div style={{marginTop:12, display:'flex', flexDirection:'column', gap:6}}>
+        {cedoDemais && (
+          <div style={{background:'#FBF3E2', border:'1px solid var(--amber)', borderRadius:8, padding:'8px 11px', fontSize:12, color:'var(--ink)'}}>
+            ⚠️ A atualização só pode ser exigida 1 ano após {baseLabel} ({fmtDate(ultimaData)}). Elegível a partir de {fmtDate(umAnoDepois)}. Pode registar à mesma, se houver acordo.
+          </div>
+        )}
+        <div style={{fontSize:11.5, color:'var(--gray)'}}>ℹ️ Comunique ao inquilino por escrito, com pelo menos 30 dias de antecedência, indicando o novo valor e o coeficiente aplicado (art. 1077.º CC / art. 24.º NRAU).</div>
+      </div>
+
       <div className="modal-actions">
         <button className="btn btn-ghost" onClick={onCancel}>Cancelar</button>
-        <button className="btn btn-primary" onClick={()=>onSave(f)}>Guardar</button>
+        <button className="btn btn-primary" disabled={f.valorNovo==='' || f.valorNovo==null || isNaN(Number(f.valorNovo)) || Number(f.valorNovo)<=0} onClick={()=>onSave(f)}>Guardar</button>
       </div>
     </React.Fragment>
   );
