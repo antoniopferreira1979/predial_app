@@ -4,7 +4,7 @@
 // Os DADOS continuam a precisar de internet (vêm do Supabase) — isto só
 // garante que a aplicação em si carrega offline.
 
-const CACHE_NAME = 'predial-cache-v1';
+const CACHE_NAME = 'predial-cache-v2';
 
 const APP_SHELL = [
   './predial.html',
@@ -15,13 +15,14 @@ const APP_SHELL = [
 ];
 
 // Bibliotecas de terceiros (CDN) de que a app depende para arrancar.
+// Mantidas em sincronia com os <script> do predial.html (SRI + versões).
 const EXTERNAL_ASSETS = [
-  'https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js',
+  'https://cdn.jsdelivr.net/npm/react@18.2.0/umd/react.production.min.js',
+  'https://cdn.jsdelivr.net/npm/react-dom@18.2.0/umd/react-dom.production.min.js',
+  'https://cdn.jsdelivr.net/npm/@babel/standalone@7.23.5/babel.min.js',
+  'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
+  'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js',
+  'https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js',
 ];
 
 self.addEventListener('install', (event) => {
@@ -50,6 +51,31 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
+  const url = new URL(event.request.url);
+  const isHTML = event.request.mode === 'navigate' || url.pathname.endsWith('.html');
+
+  if (isHTML) {
+    // Rede primeiro para o HTML (o código da app vive no predial.html):
+    // garante a versão mais recente logo a seguir a um deploy; cai para a
+    // cache quando está offline.
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(event.request);
+        if (response && response.ok) {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
+        return response;
+      } catch (e) {
+        const cached = await caches.match(event.request);
+        return cached || caches.match('./predial.html') || Response.error();
+      }
+    })());
+    return;
+  }
+
+  // Restantes recursos (bibliotecas, ícones, manifesto): cache primeiro
+  // (rápido, funciona offline) e atualiza em segundo plano quando há internet.
   event.respondWith((async () => {
     const cached = await caches.match(event.request);
     const networkFetch = fetch(event.request)
@@ -61,8 +87,6 @@ self.addEventListener('fetch', (event) => {
         return response;
       })
       .catch(() => cached);
-    // Mostra logo o que já está em cache (rápido, funciona offline);
-    // atualiza a cache em segundo plano quando há internet.
     return cached || networkFetch;
   })());
 });

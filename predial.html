@@ -601,24 +601,31 @@ const SUPABASE_ANON_KEY = 'sb_publishable_17FQtwKCRzcAtF2jLCuFfw_qTcP3IPJ';
 // manter a sessão normalmente.
 function safeAuthStorage(){
   const memory = {};
-  let sessionOk = true;
-  try{
-    const k = '__predial_probe__';
-    window.sessionStorage.setItem(k, '1');
-    window.sessionStorage.removeItem(k);
-  } catch(e){ sessionOk = false; }
+  // Preferir localStorage (sessão partilhada entre abas e persistente entre
+  // reinícios); cair para sessionStorage (por aba) e, em último caso, memória,
+  // se o browser bloquear o armazenamento (ex.: Tracking Prevention do Edge).
+  function tentar(getStore){
+    try{
+      const store = getStore();
+      const k = '__predial_probe__';
+      store.setItem(k, '1');
+      store.removeItem(k);
+      return store;
+    } catch(e){ return null; }
+  }
+  const store = tentar(() => window.localStorage) || tentar(() => window.sessionStorage);
 
   return {
     getItem: (key) => {
-      if(sessionOk){ try{ return window.sessionStorage.getItem(key); } catch(e){ /* cai para memória */ } }
+      if(store){ try{ return store.getItem(key); } catch(e){ /* cai para memória */ } }
       return Object.prototype.hasOwnProperty.call(memory, key) ? memory[key] : null;
     },
     setItem: (key, value) => {
-      if(sessionOk){ try{ window.sessionStorage.setItem(key, value); return; } catch(e){ /* cai para memória */ } }
+      if(store){ try{ store.setItem(key, value); return; } catch(e){ /* cai para memória */ } }
       memory[key] = value;
     },
     removeItem: (key) => {
-      if(sessionOk){ try{ window.sessionStorage.removeItem(key); return; } catch(e){ /* cai para memória */ } }
+      if(store){ try{ store.removeItem(key); return; } catch(e){ /* cai para memória */ } }
       delete memory[key];
     },
   };
