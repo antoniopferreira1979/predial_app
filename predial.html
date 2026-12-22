@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Predial — Gestão de Arrendamentos</title>
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#16283D">
+<meta name="theme-color" content="#1B2B46">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Predial">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700&family=Nunito:ital,wght@0,400;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/react@18.2.0/umd/react.production.min.js" integrity="sha384-tMH8h3BGESGckSAVGZ82T9n90ztNXxvdwvdM6UoR56cYcf+0iGXBliJ29D+wZ/x8" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/react-dom@18.2.0/umd/react-dom.production.min.js" integrity="sha384-bm7MnzvK++ykSwVJ2tynSE5TRdN+xL418osEVF2DE/L/gfWHj91J2Sphe582B1Bh" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.23.5/babel.min.js" integrity="sha384-1qlE7MZPM2pHD/pBZCU/yB8UCP52RYL8bge/qNdfNBCWToySp8/M+JL2waXU4hjJ" crossorigin="anonymous"></script>
@@ -34,29 +34,29 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 </script>
 <style>
   :root{
-    --ink:#16283D;
-    --azulejo:#2F6690;
-    --azulejo-light:#EAF1F5;
-    --telha:#C1652F;
-    --telha-light:#FBEBE0;
-    --limestone:#F3F0E8;
-    --paper:#FCFBF8;
-    --verdigris:#4C7A6B;
-    --verdigris-light:#E7F0EC;
-    --amber:#B8862E;
-    --amber-light:#FBF1DF;
-    --rust:#AE4331;
-    --rust-light:#FAE7E2;
-    --charcoal:#2B2B28;
-    --gray:#7C7A72;
-    --line:#DEDACD;
+    --ink:#1B2B46;
+    --azulejo:#1B2B46;
+    --azulejo-light:#EFE7DB;
+    --telha:#C25B3B;
+    --telha-light:#F7E7DF;
+    --limestone:#FBF4E9;
+    --paper:#FFFDF9;
+    --verdigris:#5E8160;
+    --verdigris-light:#E8F0E5;
+    --amber:#BE8E2F;
+    --amber-light:#F7EED8;
+    --rust:#AC4A34;
+    --rust-light:#F7E8E1;
+    --charcoal:#3A2E26;
+    --gray:#8C8471;
+    --line:#EEE1CE;
   }
   *{box-sizing:border-box;}
   html,body{margin:0;padding:0;}
   body{
     background:var(--limestone);
     color:var(--charcoal);
-    font-family:'IBM Plex Sans', -apple-system, sans-serif;
+    font-family:'Nunito', -apple-system, sans-serif;
     font-size:14px;
     line-height:1.5;
   }
@@ -87,7 +87,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     position:relative;
   }
   .brand-word{
-    font-family:'Fraunces', serif;
+    font-family:'Baloo 2', 'Nunito', sans-serif;
     font-weight:600;
     font-size:26px;
     letter-spacing:0.2px;
@@ -103,7 +103,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   .nav-item{
     display:flex; align-items:center; gap:10px;
     padding:9px 12px;
-    border-radius:7px;
+    border-radius:12px;
     color:#C7D0DA;
     cursor:pointer;
     font-size:13.5px;
@@ -114,7 +114,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     width:100%;
   }
   .nav-item:hover{background:rgba(255,255,255,0.06); color:#fff;}
-  .nav-item.active{background:var(--azulejo); color:#fff;}
+  .nav-item.active{background:rgba(255,255,255,0.12); color:#fff; font-weight:700; box-shadow:inset 3px 0 0 var(--telha);}
   .nav-icon{width:18px; text-align:center; font-size:14px; opacity:0.9;}
   .nav-count{
     margin-left:auto;
@@ -142,7 +142,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     background:var(--paper);
   }
   .topbar h1{
-    font-family:'Fraunces', serif;
+    font-family:'Baloo 2', 'Nunito', sans-serif;
     font-weight:600;
     font-size:26px;
     margin:0;
@@ -154,12 +154,12 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     font-size:13px;
     font-weight:600;
     padding:9px 16px;
-    border-radius:7px;
+    border-radius:12px;
     border:1px solid transparent;
     cursor:pointer;
   }
   .btn-primary{background:var(--azulejo); color:#fff;}
-  .btn-primary:hover{background:#28577D;}
+  .btn-primary:hover{background:#27395A;}
   .btn-ghost{background:transparent; border-color:var(--line); color:var(--ink);}
   .btn-ghost:hover{background:var(--azulejo-light);}
   .btn-danger-ghost{background:transparent; border-color:var(--rust); color:var(--rust);}
@@ -171,22 +171,29 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   /* ---------- Dashboard ---------- */
   .kpi-row{display:grid; grid-template-columns:1.4fr 1fr 1fr 1fr; gap:16px; margin-bottom:20px;}
   .kpi-hero{
-    background:var(--ink);
+    background:linear-gradient(150deg,#27395A 0%,#1A2840 100%);
     color:#fff;
-    border-radius:10px;
+    border-radius:18px;
     padding:22px 24px;
     position:relative;
     overflow:hidden;
+    box-shadow:0 10px 24px rgba(27,43,70,0.16);
+  }
+  .kpi-hero::after{
+    content:"";
+    position:absolute; top:0; left:0; right:0; height:4px;
+    background:linear-gradient(90deg, var(--telha), var(--amber));
   }
   .kpi-hero .label{font-size:12.5px; color:#AAB8C6; font-weight:500;}
-  .kpi-hero .value{font-family:'Fraunces', serif; font-size:36px; font-weight:600; margin-top:6px;}
+  .kpi-hero .value{font-family:'Baloo 2', 'Nunito', sans-serif; font-size:36px; font-weight:600; margin-top:6px;}
   .kpi-hero .foot{margin-top:10px; font-size:12px; color:#9CB3C6;}
   .kpi-card{
     background:var(--paper);
     border:1px solid var(--line);
-    border-radius:10px;
+    border-radius:18px;
     padding:18px 18px;
     display:flex; flex-direction:column; justify-content:center;
+    box-shadow:0 2px 8px rgba(27,43,70,0.04);
   }
   .kpi-card .label{font-size:12px; color:var(--gray); font-weight:500;}
   .kpi-card .value{font-size:25px; font-weight:700; margin-top:6px; color:var(--ink);}
@@ -198,9 +205,10 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   .panel{
     background:var(--paper);
     border:1px solid var(--line);
-    border-radius:10px;
+    border-radius:18px;
     padding:18px 20px;
     margin-bottom:18px;
+    box-shadow:0 2px 8px rgba(27,43,70,0.04);
   }
   .panel h3{
     margin:0 0 12px;
@@ -246,10 +254,11 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   .table-wrap{
     background:var(--paper);
     border:1px solid var(--line);
-    border-radius:10px;
+    border-radius:18px;
     overflow-x:auto;
     overflow-y:hidden;
     -webkit-overflow-scrolling:touch;
+    box-shadow:0 2px 8px rgba(27,43,70,0.04);
   }
   table{width:100%; border-collapse:collapse; font-size:13px;}
   thead th{
@@ -274,7 +283,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   .icon-btn{
     border:1px solid var(--line);
     background:#fff;
-    border-radius:6px;
+    border-radius:10px;
     padding:5px 8px;
     cursor:pointer;
     font-size:12px;
@@ -287,7 +296,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   .search{
     padding:8px 12px;
     border:1px solid var(--line);
-    border-radius:7px;
+    border-radius:12px;
     font-size:13px;
     font-family:inherit;
     width:240px;
@@ -302,13 +311,13 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   }
   .modal{
     background:var(--paper);
-    border-radius:12px;
+    border-radius:20px;
     width:100%; max-width:560px;
     padding:26px 28px 24px;
     box-shadow:0 18px 50px rgba(22,40,61,0.28);
   }
   .modal h2{
-    font-family:'Fraunces', serif;
+    font-family:'Baloo 2', 'Nunito', sans-serif;
     font-size:20px;
     margin:0 0 18px;
     color:var(--ink);
@@ -322,7 +331,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     font-size:13px;
     padding:8px 10px;
     border:1px solid var(--line);
-    border-radius:7px;
+    border-radius:12px;
     background:#fff;
     color:var(--charcoal);
   }
@@ -340,7 +349,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     padding:3px 9px; border-radius:20px;
     cursor:pointer; border:none;
   }
-  .match-list{margin-top:8px; padding:10px 12px; background:var(--limestone); border-radius:8px;}
+  .match-list{margin-top:8px; padding:10px 12px; background:var(--limestone); border-radius:12px;}
   .match-list .item{font-size:12.5px; padding:4px 0; display:flex; justify-content:space-between;}
 
   .section-intro{color:var(--gray); font-size:13px; margin:-8px 0 18px;}
@@ -355,7 +364,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   .auth-card{
     background:var(--paper);
     border:1px solid var(--line);
-    border-radius:12px;
+    border-radius:20px;
     padding:32px 30px;
     width:100%; max-width:380px;
     box-shadow:0 18px 50px rgba(22,40,61,0.10);
@@ -372,7 +381,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     display:none;
     position:fixed; top:14px; left:14px; z-index:60;
     width:40px; height:40px;
-    border-radius:9px;
+    border-radius:12px;
     border:1px solid var(--line);
     background:var(--paper);
     align-items:center; justify-content:center;
@@ -448,11 +457,11 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
         root.innerHTML =
           '<div style="max-width:520px;margin:60px auto;padding:26px 28px;' +
           'font-family:IBM Plex Sans, sans-serif;background:#FCFBF8;' +
-          'border:1px solid #DEDACD;border-radius:12px;color:#2B2B28;">' +
+          'border:1px solid #DEDACD;border-radius:20px;color:#2B2B28;">' +
           '<h2 style="color:#AE4331;margin-top:0;">A aplicação não conseguiu arrancar</h2>' +
           '<p style="font-size:13.5px;line-height:1.6;">Ocorreu um erro inesperado ao carregar a página. ' +
           'Abra a consola do navegador (tecla F12 → separador "Console") para ver o detalhe técnico.</p>' +
-          '<pre style="white-space:pre-wrap;background:#F3F0E8;padding:10px 12px;border-radius:8px;font-size:12px;overflow:auto;">' +
+          '<pre style="white-space:pre-wrap;background:#F3F0E8;padding:10px 12px;border-radius:12px;font-size:12px;overflow:auto;">' +
           (e && e.message ? e.message.replace(/</g,'&lt;') : 'Erro desconhecido') +
           '</pre></div>';
       }
