@@ -1271,7 +1271,7 @@ function DataSyncErrorScreen({message, onRetry, onSignOut}){
           ))}
         </ul>
         {message && (
-          <p style={{color:'var(--gray)', fontSize:12, lineHeight:1.5, background:'rgba(0,0,0,0.04)', padding:'8px 10px', borderRadius:6, wordBreak:'break-word'}}>
+          <p style={{color:'var(--gray)', fontSize:12, lineHeight:1.5, background:'rgba(0,0,0,0.04)', padding:'8px 10px', borderRadius:10, wordBreak:'break-word'}}>
             Detalhe técnico: {message}
           </p>
         )}
@@ -1321,7 +1321,7 @@ function LoginScreen({authError, onSignUp, onSignIn, logoutPorInatividade}){
         <div style={{color:'var(--gray)', fontSize:12.5, marginBottom:20}}>Gestão de Arrendamentos</div>
 
         {logoutPorInatividade && (
-          <div style={{background:'var(--amber-light)', color:'var(--amber)', fontSize:12.5, padding:'9px 12px', borderRadius:7, marginBottom:16}}>
+          <div style={{background:'var(--amber-light)', color:'var(--amber)', fontSize:12.5, padding:'9px 12px', borderRadius:11, marginBottom:16}}>
             A sua sessão terminou automaticamente por inatividade ({INATIVIDADE_MINUTOS} minutos sem interação). Entre novamente para continuar.
           </div>
         )}
@@ -2254,7 +2254,7 @@ function ImovelForm({item, proprietarios, onGerirProprietarios, onSave, onCancel
   return (
     <React.Fragment>
       <div className="form-grid">
-        <div className="field full"><label>Nome / Referência <span style={{color:'#c0392b'}}>*</span></label><input value={f.nome} onChange={e=>set('nome',e.target.value)} /></div>
+        <div className="field full"><label>Nome / Referência <span style={{color:'var(--rust)'}}>*</span></label><input value={f.nome} onChange={e=>set('nome',e.target.value)} /></div>
         <div className="field full"><label>Morada</label><input value={f.morada} onChange={e=>set('morada',e.target.value)} /></div>
         <div className="field"><label>Tipo</label>
           <select value={f.tipo} onChange={e=>set('tipo',e.target.value)}>
@@ -2279,7 +2279,7 @@ function ImovelForm({item, proprietarios, onGerirProprietarios, onSave, onCancel
           <div className="field"><label>Data da venda</label><input type="date" value={f.dataVenda||''} onChange={e=>set('dataVenda',e.target.value)} /></div>
         )}
         {f.situacao==='Vendido' && (
-          <div className="field full" style={{fontSize:12, color:'var(--gray)', padding:'8px 10px', background:'var(--limestone)', borderRadius:7}}>
+          <div className="field full" style={{fontSize:12, color:'var(--gray)', padding:'8px 10px', background:'var(--limestone)', borderRadius:11}}>
             Um imóvel vendido deixa de aparecer nas listas ativas (nova contratação, correspondência com a lista de espera), mas todo o histórico — contratos, pagamentos, despesas e anexos — continua guardado e visível no Relatório Financeiro e no Acerto de Contas para os anos em que esteve ativo.
           </div>
         )}
@@ -2287,7 +2287,7 @@ function ImovelForm({item, proprietarios, onGerirProprietarios, onSave, onCancel
         <div className="field full">
           <label>Proprietário(s)</label>
           {!jaExiste ? (
-            <div style={{fontSize:12.5, color:'var(--gray)', padding:'8px 10px', background:'var(--limestone)', borderRadius:7}}>
+            <div style={{fontSize:12.5, color:'var(--gray)', padding:'8px 10px', background:'var(--limestone)', borderRadius:11}}>
               Poderá associar o(s) proprietário(s) depois de guardar este imóvel, no separador Proprietários.
             </div>
           ) : proprietarios.length===0 ? (
@@ -2297,7 +2297,7 @@ function ImovelForm({item, proprietarios, onGerirProprietarios, onSave, onCancel
             </div>
           ) : (
             <div>
-              <div style={{padding:'8px 10px', background:'var(--limestone)', borderRadius:7, fontSize:12.5}}>
+              <div style={{padding:'8px 10px', background:'var(--limestone)', borderRadius:11, fontSize:12.5}}>
                 {proprietarios.map(p=>(
                   <div key={p.id} style={{display:'flex', justifyContent:'space-between', padding:'2px 0'}}>
                     <span>{p.nome}</span>
@@ -2593,7 +2593,7 @@ function ProprietarioForm({item, imoveis, proprietariosExistentes, onSave, onCan
             {f.proprietarioId && <div style={{fontSize:11, color:'var(--gray)'}}>Reutiliza esta pessoa — os dados abaixo são dela e qualquer alteração aplica-se a todos os imóveis onde é proprietária.</div>}
           </div>
         )}
-        <div className="field"><label>Nome do proprietário <span style={{color:'#c0392b'}}>*</span></label><input value={f.nome} onChange={e=>set('nome',e.target.value)} /></div>
+        <div className="field"><label>Nome do proprietário <span style={{color:'var(--rust)'}}>*</span></label><input value={f.nome} onChange={e=>set('nome',e.target.value)} /></div>
         <div className="field"><label>NIF</label><input value={f.nif} onChange={e=>set('nif',e.target.value)} /><NifAviso nif={f.nif} /></div>
         <div className="field"><label>Contacto</label><input value={f.contacto} onChange={e=>set('contacto',e.target.value)} /></div>
         <div className="field full">
@@ -2605,7 +2605,7 @@ function ProprietarioForm({item, imoveis, proprietariosExistentes, onSave, onCan
         {imovel && (
           <div className="field full">
             <label>Renda líquida deste proprietário (calculada automaticamente)</label>
-            <div style={{padding:'8px 10px', background:'var(--limestone)', borderRadius:7, fontWeight:700, color:'var(--telha)'}}>
+            <div style={{padding:'8px 10px', background:'var(--limestone)', borderRadius:11, fontWeight:700, color:'var(--telha)'}}>
               {quotaPreview===null ? '—' : fmtEUR(quotaPreview)}
               <span style={{fontWeight:400, color:'var(--gray)', marginLeft:8}}>
                 ({fmtEUR(imovel.renda)} × {f.percentagem || 0}%)
@@ -3189,7 +3189,7 @@ function ContratoForm({item, imoveis, inquilinos, onSave, onCancel}){
         </div>
         <div className="field"><label>Data de início</label><input type="date" value={f.dataInicio} onChange={e=>set('dataInicio',e.target.value)} /></div>
         <div className="field"><label>Data de fim</label><input type="date" value={f.dataFim} onChange={e=>set('dataFim',e.target.value)} /></div>
-        <div className="field"><label>Renda inicial (€) <span style={{color:'#c0392b'}}>*</span></label><input type="number" value={f.renda} onChange={e=>set('renda',e.target.value)} /></div>
+        <div className="field"><label>Renda inicial (€) <span style={{color:'var(--rust)'}}>*</span></label><input type="number" value={f.renda} onChange={e=>set('renda',e.target.value)} /></div>
         <div className="field"><label>Caução (€)</label><input type="number" value={f.caucao} onChange={e=>set('caucao',e.target.value)} /></div>
         <div className="field"><label>Estado da caução</label>
           <select value={f.caucaoEstado || 'Ativa'} onChange={e=>set('caucaoEstado', e.target.value)}>
@@ -3300,7 +3300,7 @@ function AtualizacaoRendaForm({item, contrato, historico, onSave, onCancel}){
   const umAnoDepois = ultimaData ? addMonthsToDate(ultimaData, 12) : '';
   const cedoDemais = umAnoDepois && f.data && f.data < umAnoDepois;
 
-  const btnStyle = (ativo) => ({flex:1, padding:'8px 10px', borderRadius:7, cursor:'pointer', fontSize:12.5, fontWeight:600, border:'1px solid var(--line)', background: ativo ? 'var(--ink)' : 'var(--paper)', color: ativo ? '#fff' : 'var(--gray)'});
+  const btnStyle = (ativo) => ({flex:1, padding:'8px 10px', borderRadius:11, cursor:'pointer', fontSize:12.5, fontWeight:600, border:'1px solid var(--line)', background: ativo ? 'var(--ink)' : 'var(--paper)', color: ativo ? '#fff' : 'var(--gray)'});
 
   return (
     <React.Fragment>
@@ -3311,7 +3311,7 @@ function AtualizacaoRendaForm({item, contrato, historico, onSave, onCancel}){
       </div>
 
       {modo==='ine' && (
-        <div style={{background:'var(--limestone)', border:'1px solid var(--line)', borderRadius:9, padding:12, marginBottom:14}}>
+        <div style={{background:'var(--limestone)', border:'1px solid var(--line)', borderRadius:12, padding:12, marginBottom:14}}>
           <div style={{display:'flex', gap:10, alignItems:'flex-end', flexWrap:'wrap'}}>
             <div className="field" style={{margin:0}}>
               <label>Ano do coeficiente</label>
@@ -3339,7 +3339,7 @@ function AtualizacaoRendaForm({item, contrato, historico, onSave, onCancel}){
         <div className="field"><label>Novo valor (€)</label><input type="number" value={f.valorNovo} disabled={modo==='manter'} onChange={e=>set('valorNovo',e.target.value)} /></div>
         <div className="field">
           <label>Variação</label>
-          <div style={{padding:'8px 10px', background:'var(--limestone)', borderRadius:7, fontWeight:700, color: variacao>0 ? 'var(--verdigris)' : (variacao<0 ? 'var(--rust)' : 'var(--gray)')}}>
+          <div style={{padding:'8px 10px', background:'var(--limestone)', borderRadius:11, fontWeight:700, color: variacao>0 ? 'var(--verdigris)' : (variacao<0 ? 'var(--rust)' : 'var(--gray)')}}>
             {variacao===null ? '—' : (variacao>0?'+':'') + fmtEUR(variacao)}
           </div>
         </div>
@@ -3353,7 +3353,7 @@ function AtualizacaoRendaForm({item, contrato, historico, onSave, onCancel}){
 
       <div style={{marginTop:12, display:'flex', flexDirection:'column', gap:6}}>
         {cedoDemais && (
-          <div style={{background:'#FBF3E2', border:'1px solid var(--amber)', borderRadius:8, padding:'8px 11px', fontSize:12, color:'var(--ink)'}}>
+          <div style={{background:'#FBF3E2', border:'1px solid var(--amber)', borderRadius:12, padding:'8px 11px', fontSize:12, color:'var(--ink)'}}>
             ⚠️ A atualização só pode ser exigida 1 ano após {baseLabel} ({fmtDate(ultimaData)}). Elegível a partir de {fmtDate(umAnoDepois)}. Pode registar à mesma, se houver acordo.
           </div>
         )}
@@ -3728,7 +3728,7 @@ function PagamentoForm({item, contratos, imoveis, atualizacoesRenda, proprietari
             {contratos.map(c=><option key={c.id} value={c.id}>{label(c)}</option>)}
           </select>
         </div>
-        <div className="field"><label>Mês de referência <span style={{color:'#c0392b'}}>*</span></label><input type="month" value={f.mesRef} onChange={e=>set('mesRef',e.target.value)} /></div>
+        <div className="field"><label>Mês de referência <span style={{color:'var(--rust)'}}>*</span></label><input type="month" value={f.mesRef} onChange={e=>set('mesRef',e.target.value)} /></div>
         <div className="field">
           <label>Valor devido (€)</label>
           <input type="number" value={f.valorDevido} onChange={e=>{set('valorDevido',e.target.value); setAutoFilled(false);}} />
@@ -3750,7 +3750,7 @@ function PagamentoForm({item, contratos, imoveis, atualizacoesRenda, proprietari
         {contrato && contrato.sujeitoRetencao && f.valorPago!=='' && (
           <div className="field full">
             <label>Decomposição (retenção na fonte de {(Number(contrato.percentagemRetencao||0)*100).toFixed(0)}%)</label>
-            <div style={{padding:'8px 10px', background:'var(--limestone)', borderRadius:7, fontSize:12.5, display:'flex', justifyContent:'space-between', gap:12}}>
+            <div style={{padding:'8px 10px', background:'var(--limestone)', borderRadius:11, fontSize:12.5, display:'flex', justifyContent:'space-between', gap:12}}>
               <span>Bruto: <strong>{fmtEUR(Number(f.valorPago))}</strong></span>
               <span style={{color:'var(--rust)'}}>Retenção: <strong>{fmtEUR(Number(f.valorPago) * Number(contrato.percentagemRetencao||0))}</strong></span>
               <span style={{color:'var(--verdigris)'}}>Líquido: <strong>{fmtEUR(Number(f.valorPago) * (1 - Number(contrato.percentagemRetencao||0)))}</strong></span>
@@ -3761,7 +3761,7 @@ function PagamentoForm({item, contratos, imoveis, atualizacoesRenda, proprietari
         {donos.length>0 && (
           <div className="field full">
             <label>Reparte por proprietário {donos.length>1 ? '(co-propriedade)' : ''}</label>
-            <div style={{padding:'8px 10px', background:'var(--limestone)', borderRadius:7, fontSize:12.5}}>
+            <div style={{padding:'8px 10px', background:'var(--limestone)', borderRadius:11, fontSize:12.5}}>
               {donos.map(p=>(
                 <div key={p.id} style={{display:'flex', justifyContent:'space-between', padding:'2px 0'}}>
                   <span>{p.nome} ({(Number(p.percentagem||0)*100).toFixed(0)}%)</span>
@@ -4068,7 +4068,7 @@ function ManutForm({item, imoveis, proprietarios, titularidades, terceiros, onSa
               {[...orcamentos].sort((a,b)=>Number(a.valor||0)-Number(b.valor||0)).map(orc=>{
                 const aprovado = f.orcamentoAprovadoId===orc.id;
                 return (
-                  <div key={orc.id} className="list-row" style={aprovado ? {background:'var(--verdigris-light)', borderRadius:6} : undefined}>
+                  <div key={orc.id} className="list-row" style={aprovado ? {background:'var(--verdigris-light)', borderRadius:10} : undefined}>
                     <div>
                       <div className="t1">{orc.fornecedor} — {fmtEUR(orc.valor)}{aprovado && <span style={{marginLeft:8}}><Tag kind="verdigris">Aprovado</Tag></span>}</div>
                       {orc.notas && <div className="t2">{orc.notas}</div>}
@@ -4272,14 +4272,14 @@ function VistoriaForm({item, imoveis, onSave, onCancel}){
             <div style={{display:'flex', flexWrap:'wrap', gap:8, marginTop:8}}>
               {fotosExistentes.map(fo=>(
                 <div key={fo.id} style={{textAlign:'center'}}>
-                  <div style={{width:64, height:64, background:'var(--limestone)', border:'1px solid var(--line)', borderRadius:6, display:'flex', alignItems:'center', justifyContent:'center', fontSize:20}}>📷</div>
+                  <div style={{width:64, height:64, background:'var(--limestone)', border:'1px solid var(--line)', borderRadius:10, display:'flex', alignItems:'center', justifyContent:'center', fontSize:20}}>📷</div>
                   <div style={{fontSize:10, color:'var(--gray)', maxWidth:64, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{fo.nome}</div>
                   <button type="button" className="icon-btn danger btn-sm" style={{marginTop:2}} onClick={()=>setRemovedFotoIds(s=>[...s, fo.id])}>Remover</button>
                 </div>
               ))}
               {pendingNewFotos.map(pf=>(
                 <div key={pf.id} style={{textAlign:'center'}}>
-                  <img src={'data:'+pf.tipo+';base64,'+pf.base64} style={{width:64, height:64, objectFit:'cover', borderRadius:6, border:'1px solid var(--line)'}} />
+                  <img src={'data:'+pf.tipo+';base64,'+pf.base64} style={{width:64, height:64, objectFit:'cover', borderRadius:10, border:'1px solid var(--line)'}} />
                   <div style={{fontSize:10, color:'var(--verdigris)'}}>nova</div>
                   <button type="button" className="icon-btn danger btn-sm" style={{marginTop:2}} onClick={()=>setPendingNewFotos(s=>s.filter(x=>x.id!==pf.id))}>Remover</button>
                 </div>
@@ -5176,9 +5176,9 @@ function AcertoContasView({data, addOrEdit, remove, modal, setModal, lockedEmail
             {data.imoveis.map(im=><option key={im.id} value={im.id}>{im.nome}</option>)}
           </select>
           <span style={{fontSize:12.5, color:'var(--gray)'}}>de</span>
-          <input type="date" style={{padding:'8px 10px', border:'1px solid var(--line)', borderRadius:7, fontSize:13}} value={dataInicio} onChange={e=>setDataInicio(e.target.value)} />
+          <input type="date" style={{padding:'8px 10px', border:'1px solid var(--line)', borderRadius:11, fontSize:13}} value={dataInicio} onChange={e=>setDataInicio(e.target.value)} />
           <span style={{fontSize:12.5, color:'var(--gray)'}}>até</span>
-          <input type="date" style={{padding:'8px 10px', border:'1px solid var(--line)', borderRadius:7, fontSize:13}} value={dataFim} onChange={e=>setDataFim(e.target.value)} />
+          <input type="date" style={{padding:'8px 10px', border:'1px solid var(--line)', borderRadius:11, fontSize:13}} value={dataFim} onChange={e=>setDataFim(e.target.value)} />
         </div>
       </div>
 
