@@ -2333,6 +2333,14 @@ function ProprietariosView({data, addOrEdit, remove, modal, setModal}){
 
   const filtered = useFiltered(linhas, query, ['nome','nif','email']);
 
+  // Agrupa as titularidades por PESSOA (proprietarioId) para a vista deixar de
+  // repetir o mesmo proprietário numa linha por imóvel. Cada grupo = uma pessoa
+  // com os seus imóveis por baixo; grupos ordenados por nome.
+  const grupos = Object.values(
+    filtered.reduce((acc, p) => { (acc[p.proprietarioId] = acc[p.proprietarioId] || []).push(p); return acc; }, {})
+  ).map(rows => ({ pessoa: rows[0], rows: rows.slice().sort((a,b)=>(a.imovel.nome||'').localeCompare(b.imovel.nome||'')) }))
+   .sort((a,b)=> (a.pessoa.nome||'').localeCompare(b.pessoa.nome||'', 'pt'));
+
   // Agrupamentos por imóvel, calculados a partir de `linhas` (não de
   // `filtered`): servem para a verificação de soma==100%, para o histórico e
   // para saber quem mais é coproprietário do mesmo imóvel (Transferir fração)
@@ -2438,70 +2446,72 @@ function ProprietariosView({data, addOrEdit, remove, modal, setModal}){
       <div className="table-wrap">
         <table>
           <thead><tr>
-            <th>Proprietário</th><th>NIF</th><th>Email</th><th>Contacto</th><th>Imóvel</th><th>% Propriedade</th><th>Renda Líquida</th><th>Histórico</th><th></th>
+            <th>Imóvel</th><th>% Propriedade</th><th>Renda do imóvel</th><th>Renda Líquida</th><th>Histórico</th><th></th>
           </tr></thead>
           <tbody>
-            {filtered.map(p=>{
-              const quota = Number(p.imovel.renda||0) * Number(p.percentagem||0);
-              const hist = historicoPorImovel[p.imovelId] || [];
+            {grupos.map(({pessoa, rows})=>{
+              const totalQuota = rows.reduce((s,p)=> s + Number(p.imovel.renda||0)*Number(p.percentagem||0), 0);
               return (
-                <React.Fragment key={p.id}>
-                  <tr>
-                    <td style={{fontWeight:600}}>{p.nome}</td>
-                    <td>{p.nif}</td>
-                    <td>
-                      {p.email ? (
-                        <span>{p.email} <Tag kind="verdigris">acesso</Tag></span>
-                      ) : (
-                        <span style={{color:'var(--gray)', fontSize:12}}>sem email — sem acesso</span>
-                      )}
-                    </td>
-                    <td>{p.contacto}</td>
-                    <td>
-                      {p.imovel.nome}{situacaoImovelTag(p.imovel)}
-                      <div style={{color:'var(--gray)', fontSize:12}}>Renda do imóvel: {fmtEUR(p.imovel.renda)}</div>
-                    </td>
-                    <td>{(Number(p.percentagem||0)*100).toFixed(0)}%</td>
-                    <td style={{fontWeight:600, color:'var(--telha)'}}>{fmtEUR(quota)}</td>
-                    <td>
-                      {hist.length>0 ? (
-                        <button className="icon-btn" onClick={()=>setExpanded(expanded===p.id?null:p.id)}>
-                          {expanded===p.id ? 'Esconder' : 'Ver'} ({hist.length})
-                        </button>
-                      ) : <span style={{color:'var(--gray)'}}>—</span>}
-                    </td>
-                    <td>
-                      <div className="row-actions">
-                        <button className="icon-btn" onClick={()=>setModal({type:'transferirFracao', item:p, outros: (porImovelMap[p.imovelId]||[]).filter(d=>d.id!==p.id)})}>Transferir fração</button>
-                        <button className="icon-btn" onClick={()=>setModal({type:'proprietario', item:p})}>Editar</button>
-                        <button className="icon-btn danger" onClick={()=>remove('titularidades', p.id)}>Remover</button>
-                      </div>
+                <React.Fragment key={pessoa.proprietarioId}>
+                  <tr style={{background:'var(--limestone)'}}>
+                    <td colSpan="6" style={{padding:'9px 12px'}}>
+                      <span style={{fontWeight:700}}>{pessoa.nome}</span>
+                      <span style={{color:'var(--gray)', fontSize:12.5}}>{'  ·  NIF '}{pessoa.nif||'—'}{'  ·  '}</span>
+                      {pessoa.email ? (<span style={{fontSize:12.5}}>{pessoa.email} <Tag kind="verdigris">acesso</Tag></span>) : (<span style={{color:'var(--gray)', fontSize:12.5}}>sem email — sem acesso</span>)}
+                      {pessoa.contacto ? <span style={{color:'var(--gray)', fontSize:12.5}}>{'  ·  '}{pessoa.contacto}</span> : null}
+                      <span style={{float:'right', color:'var(--gray)', fontSize:12.5}}>{rows.length} imóvel{rows.length===1?'':'is'} · {fmtEUR(totalQuota)} líquido</span>
                     </td>
                   </tr>
-                  {expanded===p.id && hist.length>0 && (
-                    <tr>
-                      <td colSpan="9" style={{background:'rgba(0,0,0,0.03)'}}>
-                        <table>
-                          <thead><tr><th>Proprietário</th><th>%</th><th>De</th><th>Até</th><th>Notas</th></tr></thead>
-                          <tbody>
-                            {hist.map(h=>(
-                              <tr key={h.id}>
-                                <td>{h.nome}</td>
-                                <td>{(Number(h.percentagem||0)*100).toFixed(0)}%</td>
-                                <td>{h.dataInicio ? fmtDate(h.dataInicio) : '—'}</td>
-                                <td>{fmtDate(h.dataFim)}</td>
-                                <td style={{color:'var(--gray)', fontSize:12}}>{h.notas}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </td>
-                    </tr>
-                  )}
+                  {rows.map(p=>{
+                    const quota = Number(p.imovel.renda||0) * Number(p.percentagem||0);
+                    const hist = historicoPorImovel[p.imovelId] || [];
+                    return (
+                      <React.Fragment key={p.id}>
+                        <tr>
+                          <td style={{paddingLeft:24}}>{p.imovel.nome}{situacaoImovelTag(p.imovel)}</td>
+                          <td>{(Number(p.percentagem||0)*100).toFixed(0)}%</td>
+                          <td>{fmtEUR(p.imovel.renda)}</td>
+                          <td style={{fontWeight:600, color:'var(--telha)'}}>{fmtEUR(quota)}</td>
+                          <td>
+                            {hist.length>0 ? (
+                              <button className="icon-btn" onClick={()=>setExpanded(expanded===p.id?null:p.id)}>{expanded===p.id ? 'Esconder' : 'Ver'} ({hist.length})</button>
+                            ) : <span style={{color:'var(--gray)'}}>—</span>}
+                          </td>
+                          <td>
+                            <div className="row-actions">
+                              <button className="icon-btn" onClick={()=>setModal({type:'transferirFracao', item:p, outros: (porImovelMap[p.imovelId]||[]).filter(d=>d.id!==p.id)})}>Transferir fração</button>
+                              <button className="icon-btn" onClick={()=>setModal({type:'proprietario', item:p})}>Editar</button>
+                              <button className="icon-btn danger" onClick={()=>remove('titularidades', p.id)}>Remover</button>
+                            </div>
+                          </td>
+                        </tr>
+                        {expanded===p.id && hist.length>0 && (
+                          <tr>
+                            <td colSpan="6" style={{background:'rgba(0,0,0,0.03)'}}>
+                              <table>
+                                <thead><tr><th>Proprietário</th><th>%</th><th>De</th><th>Até</th><th>Notas</th></tr></thead>
+                                <tbody>
+                                  {hist.map(h=>(
+                                    <tr key={h.id}>
+                                      <td>{h.nome}</td>
+                                      <td>{(Number(h.percentagem||0)*100).toFixed(0)}%</td>
+                                      <td>{h.dataInicio ? fmtDate(h.dataInicio) : '—'}</td>
+                                      <td>{fmtDate(h.dataFim)}</td>
+                                      <td style={{color:'var(--gray)', fontSize:12}}>{h.notas}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
                 </React.Fragment>
               );
             })}
-            {filtered.length===0 && <tr><td colSpan="9" className="empty">Nenhum proprietário encontrado.</td></tr>}
+            {grupos.length===0 && <tr><td colSpan="6" className="empty">Nenhum proprietário encontrado.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -2681,6 +2691,13 @@ function InquilinosView({data, addOrEdit, remove, modal, setModal}){
   const empty = {id:'', nome:'', nif:'', telefone:'', email:'', imovelId:'', dataInicio:'', notas:''};
   const imovelNome = (id) => { const im = data.imoveis.find(i=>i.id===id); return im ? im.nome : '—'; };
 
+  // Agrupa por pessoa: mesma pessoa (por NIF, ou nome quando não há NIF) numa só
+  // entrada, com os seus imóveis/arrendamentos por baixo. Ordenado por nome.
+  const grupos = Object.values(
+    filtered.reduce((acc, iq) => { const k = (iq.nif && iq.nif.trim()) ? ('nif:'+iq.nif.trim()) : ('nome:'+(iq.nome||'').trim().toLowerCase()); (acc[k] = acc[k] || []).push(iq); return acc; }, {})
+  ).map(rows => ({ pessoa: rows[0], rows: rows.slice().sort((a,b)=> (imovelNome(a.imovelId)||'').localeCompare(imovelNome(b.imovelId)||'')) }))
+   .sort((a,b)=> (a.pessoa.nome||'').localeCompare(b.pessoa.nome||'', 'pt'));
+
   return (
     <PageShell title="Inquilinos" subtitle="Contactos e histórico dos seus inquilinos." onNew={()=>setModal({type:'inquilino', item:{...empty, id:uid('INQ')}})}>
       <div className="toolbar">
@@ -2688,23 +2705,34 @@ function InquilinosView({data, addOrEdit, remove, modal, setModal}){
       </div>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Nome</th><th>Contacto</th><th>Imóvel</th><th>Desde</th><th></th></tr></thead>
+          <thead><tr><th>Imóvel</th><th>Desde</th><th></th></tr></thead>
           <tbody>
-            {filtered.map(iq=>(
-              <tr key={iq.id}>
-                <td style={{fontWeight:600}}>{iq.nome}</td>
-                <td>{iq.telefone}<div style={{color:'var(--gray)', fontSize:12}}>{iq.email}</div></td>
-                <td>{imovelNome(iq.imovelId)}</td>
-                <td>{fmtDate(iq.dataInicio)}</td>
-                <td>
-                  <div className="row-actions">
-                    <button className="icon-btn" onClick={()=>setModal({type:'inquilino', item:iq})}>Editar</button>
-                    <button className="icon-btn danger" onClick={()=>remove('inquilinos', iq.id)}>Remover</button>
-                  </div>
-                </td>
-              </tr>
+            {grupos.map(({pessoa, rows})=>(
+              <React.Fragment key={pessoa.id}>
+                <tr style={{background:'var(--limestone)'}}>
+                  <td colSpan="3" style={{padding:'9px 12px'}}>
+                    <span style={{fontWeight:700}}>{pessoa.nome}</span>
+                    {pessoa.nif ? <span style={{color:'var(--gray)', fontSize:12.5}}>{'  ·  NIF '}{pessoa.nif}</span> : null}
+                    {pessoa.telefone ? <span style={{color:'var(--gray)', fontSize:12.5}}>{'  ·  '}{pessoa.telefone}</span> : null}
+                    {pessoa.email ? <span style={{color:'var(--gray)', fontSize:12.5}}>{'  ·  '}{pessoa.email}</span> : null}
+                    {rows.length>1 && <span style={{float:'right', color:'var(--gray)', fontSize:12.5}}>{rows.length} imóveis</span>}
+                  </td>
+                </tr>
+                {rows.map(iq=>(
+                  <tr key={iq.id}>
+                    <td style={{paddingLeft:24}}>{imovelNome(iq.imovelId)}</td>
+                    <td>{fmtDate(iq.dataInicio)}</td>
+                    <td>
+                      <div className="row-actions">
+                        <button className="icon-btn" onClick={()=>setModal({type:'inquilino', item:iq})}>Editar</button>
+                        <button className="icon-btn danger" onClick={()=>remove('inquilinos', iq.id)}>Remover</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </React.Fragment>
             ))}
-            {filtered.length===0 && <tr><td colSpan="5" className="empty">Nenhum inquilino encontrado.</td></tr>}
+            {grupos.length===0 && <tr><td colSpan="3" className="empty">Nenhum inquilino encontrado.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -3446,6 +3474,14 @@ function FiadoresView({data, addOrEdit, remove, modal, setModal}){
   const [expanded, setExpanded] = useState(null);
   const [busyKey, setBusyKey] = useState(null);
 
+  // Agrupa por pessoa (por NIF, ou nome quando não há NIF): a mesma pessoa pode
+  // afiançar vários contratos, por isso aparece uma vez com os contratos por
+  // baixo. Ordenado por nome.
+  const gruposFiadores = Object.values(
+    data.fiadores.reduce((acc, fd) => { const k = (fd.nif && fd.nif.trim()) ? ('nif:'+fd.nif.trim()) : ('nome:'+(fd.nome||'').trim().toLowerCase()); (acc[k] = acc[k] || []).push(fd); return acc; }, {})
+  ).map(rows => ({ pessoa: rows[0], rows: rows.slice().sort((a,b)=> (contratoLabel(a.contratoId)||'').localeCompare(contratoLabel(b.contratoId)||'')) }))
+   .sort((a,b)=> (a.pessoa.nome||'').localeCompare(b.pessoa.nome||'', 'pt'));
+
   const saveDocumentoFiador = async (fiador, categoria, file) => {
     const docId = uid('FDD');
     try{
@@ -3489,53 +3525,64 @@ function FiadoresView({data, addOrEdit, remove, modal, setModal}){
     <PageShell title="Fiadores" subtitle="Fiadores associados aos contratos, com documentos anexados." onNew={()=>setModal({type:'fiador', item:{...empty, id:uid('FD')}})}>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Nome</th><th>Contacto</th><th>Contrato</th><th>Estado</th><th>Documentos</th><th></th></tr></thead>
+          <thead><tr><th>Contrato</th><th>Estado</th><th>Documentos</th><th></th></tr></thead>
           <tbody>
-            {data.fiadores.map(fd=>(
-              <React.Fragment key={fd.id}>
-                <tr>
-                  <td style={{fontWeight:600}}>{fd.nome}</td>
-                  <td>{fd.telefone}<div style={{color:'var(--gray)', fontSize:12}}>{fd.email}</div></td>
-                  <td>{contratoLabel(fd.contratoId)}</td>
-                  <td>{estadoFiadorTag(fiadorAtivo(fd, data.contratos))}</td>
-                  <td>
-                    <button className="icon-btn" onClick={()=>setExpanded(expanded===fd.id ? null : fd.id)}>
-                      {(fd.documentos||[]).length} documento{(fd.documentos||[]).length!==1?'s':''}
-                    </button>
-                  </td>
-                  <td>
-                    <div className="row-actions">
-                      <button className="icon-btn" onClick={()=>setModal({type:'fiador', item:fd})}>Editar</button>
-                      <button className="icon-btn danger" onClick={()=>handleRemove(fd)}>Remover</button>
-                    </div>
+            {gruposFiadores.map(({pessoa, rows})=>(
+              <React.Fragment key={pessoa.id}>
+                <tr style={{background:'var(--limestone)'}}>
+                  <td colSpan="4" style={{padding:'9px 12px'}}>
+                    <span style={{fontWeight:700}}>{pessoa.nome}</span>
+                    {pessoa.nif ? <span style={{color:'var(--gray)', fontSize:12.5}}>{'  ·  NIF '}{pessoa.nif}</span> : null}
+                    {pessoa.telefone ? <span style={{color:'var(--gray)', fontSize:12.5}}>{'  ·  '}{pessoa.telefone}</span> : null}
+                    {pessoa.email ? <span style={{color:'var(--gray)', fontSize:12.5}}>{'  ·  '}{pessoa.email}</span> : null}
+                    {rows.length>1 && <span style={{float:'right', color:'var(--gray)', fontSize:12.5}}>{rows.length} contratos</span>}
                   </td>
                 </tr>
-                {expanded===fd.id && (
-                  <tr><td colSpan="6" style={{background:'var(--limestone)', padding:0}}>
-                    <div style={{padding:'14px 18px'}}>
-                      <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:8}}>
-                        <div style={{fontWeight:700, fontSize:13}}>Documentos do fiador</div>
-                        <button className="btn btn-ghost btn-sm" onClick={()=>setModal({type:'documentoFiador', item:{fiador:fd}})}>+ Anexar documento</button>
-                      </div>
-                      {(fd.documentos||[]).length===0 && <div style={{fontSize:12.5, color:'var(--gray)'}}>Sem documentos anexados (CC, comprovativo de rendimento, etc.).</div>}
-                      {(fd.documentos||[]).map(docAnexo=>(
-                        <div className="list-row" key={docAnexo.id}>
-                          <div>
-                            <div className="t1">{docAnexo.categoria}</div>
-                            <div className="t2">{docAnexo.nome}</div>
-                          </div>
-                          <div className="row-actions">
-                            <button className="icon-btn" disabled={busyKey===docAnexo.id} onClick={()=>verDocumentoFiador(fd, docAnexo)}>{busyKey===docAnexo.id ? 'A abrir…' : 'Ver'}</button>
-                            <button className="icon-btn danger" onClick={()=>removerDocumentoFiador(fd, docAnexo.id)}>Remover</button>
-                          </div>
+                {rows.map(fd=>(
+                  <React.Fragment key={fd.id}>
+                    <tr>
+                      <td style={{paddingLeft:24}}>{contratoLabel(fd.contratoId)}</td>
+                      <td>{estadoFiadorTag(fiadorAtivo(fd, data.contratos))}</td>
+                      <td>
+                        <button className="icon-btn" onClick={()=>setExpanded(expanded===fd.id ? null : fd.id)}>
+                          {(fd.documentos||[]).length} documento{(fd.documentos||[]).length!==1?'s':''}
+                        </button>
+                      </td>
+                      <td>
+                        <div className="row-actions">
+                          <button className="icon-btn" onClick={()=>setModal({type:'fiador', item:fd})}>Editar</button>
+                          <button className="icon-btn danger" onClick={()=>handleRemove(fd)}>Remover</button>
                         </div>
-                      ))}
-                    </div>
-                  </td></tr>
-                )}
+                      </td>
+                    </tr>
+                    {expanded===fd.id && (
+                      <tr><td colSpan="4" style={{background:'rgba(0,0,0,0.03)', padding:0}}>
+                        <div style={{padding:'14px 18px'}}>
+                          <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:8}}>
+                            <div style={{fontWeight:700, fontSize:13}}>Documentos do fiador</div>
+                            <button className="btn btn-ghost btn-sm" onClick={()=>setModal({type:'documentoFiador', item:{fiador:fd}})}>+ Anexar documento</button>
+                          </div>
+                          {(fd.documentos||[]).length===0 && <div style={{fontSize:12.5, color:'var(--gray)'}}>Sem documentos anexados (CC, comprovativo de rendimento, etc.).</div>}
+                          {(fd.documentos||[]).map(docAnexo=>(
+                            <div className="list-row" key={docAnexo.id}>
+                              <div>
+                                <div className="t1">{docAnexo.categoria}</div>
+                                <div className="t2">{docAnexo.nome}</div>
+                              </div>
+                              <div className="row-actions">
+                                <button className="icon-btn" disabled={busyKey===docAnexo.id} onClick={()=>verDocumentoFiador(fd, docAnexo)}>{busyKey===docAnexo.id ? 'A abrir…' : 'Ver'}</button>
+                                <button className="icon-btn danger" onClick={()=>removerDocumentoFiador(fd, docAnexo.id)}>Remover</button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </td></tr>
+                    )}
+                  </React.Fragment>
+                ))}
               </React.Fragment>
             ))}
-            {data.fiadores.length===0 && <tr><td colSpan="6" className="empty">Nenhum fiador registado.</td></tr>}
+            {data.fiadores.length===0 && <tr><td colSpan="4" className="empty">Nenhum fiador registado.</td></tr>}
           </tbody>
         </table>
       </div>
