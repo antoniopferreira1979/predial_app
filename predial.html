@@ -728,24 +728,36 @@ function blobToBase64(blob){
   });
 }
 
-async function storeGet(key){
-  if(!storageAvailable()) return null;
-  const path = currentSession.user.id + '/' + key;
-  const { data, error } = await supabaseClient.storage.from('anexos').download(path);
-  if(error || !data) return null;
-  return await blobToBase64(data);
+// Os anexos passaram a ser guardados numa pasta por IMÓVEL ({imovelId}/{key})
+// em vez de por utilizador, para permitir que um coproprietário veja os anexos
+// dos imóveis em que é coproprietário (política de Storage por imóvel). A leitura
+// é retrocompatível: tenta o caminho novo e, se não existir, cai no antigo
+// ({user_id}/{key}) enquanto os ficheiros antigos não forem migrados. Se um sítio
+// de chamada não tiver imovelId, degrada para o comportamento antigo (por dono).
+function anexoPaths(imovelId, key){
+  const paths = [];
+  if(imovelId) paths.push(imovelId + '/' + key);
+  if(currentSession && currentSession.user) paths.push(currentSession.user.id + '/' + key); // legado
+  return paths;
 }
-async function storeSet(key, base64Value){
+async function storeGet(imovelId, key){
+  if(!storageAvailable()) return null;
+  for(const path of anexoPaths(imovelId, key)){
+    const { data, error } = await supabaseClient.storage.from('anexos').download(path);
+    if(!error && data) return await blobToBase64(data);
+  }
+  return null;
+}
+async function storeSet(imovelId, key, base64Value){
   if(!storageAvailable()) throw new Error('Sem sessão iniciada.');
-  const path = currentSession.user.id + '/' + key;
+  const path = (imovelId || currentSession.user.id) + '/' + key;
   const blob = base64ToBlob(base64Value, 'application/octet-stream');
   const { error } = await supabaseClient.storage.from('anexos').upload(path, blob, { upsert: true });
   if(error) throw error;
 }
-async function storeDelete(key){
+async function storeDelete(imovelId, key){
   if(!storageAvailable()) return;
-  const path = currentSession.user.id + '/' + key;
-  try{ await supabaseClient.storage.from('anexos').remove([path]); } catch(e){ /* ignora */ }
+  try{ await supabaseClient.storage.from('anexos').remove(anexoPaths(imovelId, key)); } catch(e){ /* ignora */ }
 }
 
 /* ============================== Autenticação ============================== */
@@ -2643,7 +2655,7 @@ function ContratosView({data, addOrEdit, remove, modal, setModal}){
   const saveDocumentoContrato = async (contrato, categoria, file) => {
     const docId = uid('CD');
     try{
-      await storeSet('predial:anexo:contrato-doc:'+docId, file.base64);
+      await storeSet(contrato.imovelId, 'predial:anexo:contrato-doc:'+docId, file.base64);
       const novoDoc = {id:docId, categoria, nome:file.nome, tipo:file.tipo};
       addOrEdit('contratos', {...contrato, documentosAnexados:[...(contrato.documentosAnexados||[]), novoDoc]});
     } catch(e){
@@ -2654,14 +2666,14 @@ function ContratosView({data, addOrEdit, remove, modal, setModal}){
   };
 
   const removerDocumentoContrato = async (contrato, docId) => {
-    await storeDelete('predial:anexo:contrato-doc:'+docId);
+    await storeDelete(contrato.imovelId, 'predial:anexo:contrato-doc:'+docId);
     addOrEdit('contratos', {...contrato, documentosAnexados:(contrato.documentosAnexados||[]).filter(d=>d.id!==docId)});
   };
 
-  const verDocumentoContrato = async (doc) => {
+  const verDocumentoContrato = async (contrato, doc) => {
     setBusyKey(doc.id);
     try{
-      const raw = await storeGet('predial:anexo:contrato-doc:'+doc.id);
+      const raw = await storeGet(contrato.imovelId, 'predial:anexo:contrato-doc:'+doc.id);
       if(!raw){ alert('Documento não encontrado.'); return; }
       const blob = base64ToBlob(raw, doc.tipo);
       const url = URL.createObjectURL(blob);
@@ -2714,7 +2726,7 @@ function ContratosView({data, addOrEdit, remove, modal, setModal}){
         alert('O seu navegador não permite guardar anexos neste contexto. A rescisão foi registada sem a carta.');
       } else {
         try{
-          await storeSet('predial:anexo:rescisao:'+contrato.id, fileAction.base64);
+          await storeSet(contrato.imovelId, 'predial:anexo:rescisao:'+contrato.id, fileAction.base64);
           updated = {...updated, temAnexoRescisao:true, anexoRescisaoNome:fileAction.nome, anexoRescisaoTipo:fileAction.tipo};
         } catch(e){
           const detalhe = (e && e.name==='QuotaExceededError') ? 'o espaço de armazenamento do navegador está cheio' : ((e && e.message) || 'erro desconhecido');
@@ -2727,14 +2739,14 @@ function ContratosView({data, addOrEdit, remove, modal, setModal}){
   };
 
   const anularRescisao = async (c) => {
-    if(c.temAnexoRescisao) await storeDelete('predial:anexo:rescisao:'+c.id);
+    if(c.temAnexoRescisao) await storeDelete(c.imovelId, 'predial:anexo:rescisao:'+c.id);
     addOrEdit('contratos', {...c, rescindido:false, dataRescisao:'', motivoRescisao:'', temAnexoRescisao:false, anexoRescisaoNome:'', anexoRescisaoTipo:''});
   };
 
   const verCartaRescisao = async (c) => {
     setBusyId(c.id);
     try{
-      const raw = await storeGet('predial:anexo:rescisao:'+c.id);
+      const raw = await storeGet(c.imovelId, 'predial:anexo:rescisao:'+c.id);
       if(!raw){ alert('Carta não encontrada.'); return; }
       const blob = base64ToBlob(raw, c.anexoRescisaoTipo);
       const url = URL.createObjectURL(blob);
@@ -2903,7 +2915,7 @@ function ContratosView({data, addOrEdit, remove, modal, setModal}){
                                   <div className="t2">{docAnexo.nome}</div>
                                 </div>
                                 <div className="row-actions">
-                                  <button className="icon-btn" disabled={busyKey===docAnexo.id} onClick={()=>verDocumentoContrato(docAnexo)}>{busyKey===docAnexo.id ? 'A abrir…' : 'Ver'}</button>
+                                  <button className="icon-btn" disabled={busyKey===docAnexo.id} onClick={()=>verDocumentoContrato(c, docAnexo)}>{busyKey===docAnexo.id ? 'A abrir…' : 'Ver'}</button>
                                   <button className="icon-btn danger" onClick={()=>removerDocumentoContrato(c, docAnexo.id)}>Remover</button>
                                 </div>
                               </div>
@@ -3291,13 +3303,14 @@ function FiadoresView({data, addOrEdit, remove, modal, setModal}){
     const im = data.imoveis.find(i=>i.id===c.imovelId);
     return (im ? im.nome : c.id) + ' — ' + c.id;
   };
+  const imovelDoFiador = (fiador) => { const c = data.contratos.find(x=>x.id===(fiador && fiador.contratoId)); return c ? c.imovelId : ''; };
   const [expanded, setExpanded] = useState(null);
   const [busyKey, setBusyKey] = useState(null);
 
   const saveDocumentoFiador = async (fiador, categoria, file) => {
     const docId = uid('FDD');
     try{
-      await storeSet('predial:anexo:fiador-doc:'+docId, file.base64);
+      await storeSet(imovelDoFiador(fiador), 'predial:anexo:fiador-doc:'+docId, file.base64);
       const novoDoc = {id:docId, categoria, nome:file.nome, tipo:file.tipo};
       addOrEdit('fiadores', {...fiador, documentos:[...(fiador.documentos||[]), novoDoc]});
     } catch(e){
@@ -3308,14 +3321,14 @@ function FiadoresView({data, addOrEdit, remove, modal, setModal}){
   };
 
   const removerDocumentoFiador = async (fiador, docId) => {
-    await storeDelete('predial:anexo:fiador-doc:'+docId);
+    await storeDelete(imovelDoFiador(fiador), 'predial:anexo:fiador-doc:'+docId);
     addOrEdit('fiadores', {...fiador, documentos:(fiador.documentos||[]).filter(d=>d.id!==docId)});
   };
 
-  const verDocumentoFiador = async (doc) => {
+  const verDocumentoFiador = async (fiador, doc) => {
     setBusyKey(doc.id);
     try{
-      const raw = await storeGet('predial:anexo:fiador-doc:'+doc.id);
+      const raw = await storeGet(imovelDoFiador(fiador), 'predial:anexo:fiador-doc:'+doc.id);
       if(!raw){ alert('Documento não encontrado.'); return; }
       const blob = base64ToBlob(raw, doc.tipo);
       const url = URL.createObjectURL(blob);
@@ -3329,7 +3342,7 @@ function FiadoresView({data, addOrEdit, remove, modal, setModal}){
   };
 
   const handleRemove = async (fd) => {
-    for(const docAnexo of (fd.documentos||[])){ await storeDelete('predial:anexo:fiador-doc:'+docAnexo.id); }
+    for(const docAnexo of (fd.documentos||[])){ await storeDelete(imovelDoFiador(fd), 'predial:anexo:fiador-doc:'+docAnexo.id); }
     remove('fiadores', fd.id);
   };
 
@@ -3373,7 +3386,7 @@ function FiadoresView({data, addOrEdit, remove, modal, setModal}){
                             <div className="t2">{docAnexo.nome}</div>
                           </div>
                           <div className="row-actions">
-                            <button className="icon-btn" disabled={busyKey===docAnexo.id} onClick={()=>verDocumentoFiador(docAnexo)}>{busyKey===docAnexo.id ? 'A abrir…' : 'Ver'}</button>
+                            <button className="icon-btn" disabled={busyKey===docAnexo.id} onClick={()=>verDocumentoFiador(fd, docAnexo)}>{busyKey===docAnexo.id ? 'A abrir…' : 'Ver'}</button>
                             <button className="icon-btn danger" onClick={()=>removerDocumentoFiador(fd, docAnexo.id)}>Remover</button>
                           </div>
                         </div>
@@ -3600,7 +3613,7 @@ function ManutencaoView({data, addOrEdit, remove, modal, setModal, userEmail, us
         alert('O seu navegador não permite guardar anexos neste contexto. O pedido foi guardado sem a fatura.');
       } else {
         try{
-          await storeSet('predial:anexo:manut:'+formData.id, fileAction.base64);
+          await storeSet(formData.imovelId, 'predial:anexo:manut:'+formData.id, fileAction.base64);
           updated = {...updated, temFatura:true, faturaNome:fileAction.nome, faturaTipo:fileAction.tipo};
         } catch(e){
           const detalhe = (e && e.name==='QuotaExceededError') ? 'o espaço de armazenamento do navegador está cheio' : ((e && e.message) || 'erro desconhecido');
@@ -3608,7 +3621,7 @@ function ManutencaoView({data, addOrEdit, remove, modal, setModal, userEmail, us
         }
       }
     } else if(fileAction && fileAction.type==='remove'){
-      await storeDelete('predial:anexo:manut:'+formData.id);
+      await storeDelete(formData.imovelId, 'predial:anexo:manut:'+formData.id);
       updated = {...updated, temFatura:false, faturaNome:'', faturaTipo:''};
     }
 
@@ -3616,8 +3629,8 @@ function ManutencaoView({data, addOrEdit, remove, modal, setModal, userEmail, us
       const despesaId = updated.despesaId || uid('DP');
       if(updated.temFatura){
         try{
-          const raw = await storeGet('predial:anexo:manut:'+updated.id);
-          if(raw) await storeSet('predial:anexo:despesa:'+despesaId, raw);
+          const raw = await storeGet(updated.imovelId, 'predial:anexo:manut:'+updated.id);
+          if(raw) await storeSet(updated.imovelId, 'predial:anexo:despesa:'+despesaId, raw);
         } catch(e){ /* a despesa fica criada mesmo assim, só sem cópia do anexo */ }
       }
       addOrEdit('despesas', {
@@ -3633,7 +3646,7 @@ function ManutencaoView({data, addOrEdit, remove, modal, setModal, userEmail, us
       updated = {...updated, despesaId};
     } else if(!criarDespesa && updated.despesaId){
       const despesaAntiga = updated.despesaId;
-      if(updated.temFatura) await storeDelete('predial:anexo:despesa:'+despesaAntiga);
+      if(updated.temFatura) await storeDelete(updated.imovelId, 'predial:anexo:despesa:'+despesaAntiga);
       remove('despesas', despesaAntiga);
       updated = {...updated, despesaId:''};
     }
@@ -3643,14 +3656,14 @@ function ManutencaoView({data, addOrEdit, remove, modal, setModal, userEmail, us
   };
 
   const handleRemove = async (m) => {
-    if(m.temFatura) await storeDelete('predial:anexo:manut:'+m.id);
+    if(m.temFatura) await storeDelete(m.imovelId, 'predial:anexo:manut:'+m.id);
     remove('manutencoes', m.id);
   };
 
   const handleView = async (m) => {
     setBusyId(m.id);
     try{
-      const raw = await storeGet('predial:anexo:manut:'+m.id);
+      const raw = await storeGet(m.imovelId, 'predial:anexo:manut:'+m.id);
       if(!raw){ alert('Fatura não encontrada.'); return; }
       const blob = base64ToBlob(raw, m.faturaTipo);
       const url = URL.createObjectURL(blob);
@@ -3920,11 +3933,11 @@ function VistoriasView({data, addOrEdit, remove, modal, setModal}){
   const [busyKey, setBusyKey] = useState(null);
 
   const handleSave = async (formData, pendingNewFotos, removedFotoIds) => {
-    for(const fid of removedFotoIds){ await storeDelete('predial:foto:'+fid); }
+    for(const fid of removedFotoIds){ await storeDelete(formData.imovelId, 'predial:foto:'+fid); }
     let novasFotos = [];
     for(const pf of pendingNewFotos){
       try{
-        await storeSet('predial:foto:'+pf.id, pf.base64);
+        await storeSet(formData.imovelId, 'predial:foto:'+pf.id, pf.base64);
         novasFotos.push({id:pf.id, nome:pf.nome});
       } catch(e){
         const detalhe = (e && e.name==='QuotaExceededError') ? 'o espaço de armazenamento do navegador está cheio' : ((e && e.message) || 'erro desconhecido');
@@ -3937,15 +3950,15 @@ function VistoriasView({data, addOrEdit, remove, modal, setModal}){
   };
 
   const handleRemove = async (vt) => {
-    for(const f of (vt.fotos||[])){ await storeDelete('predial:foto:'+f.id); }
+    for(const f of (vt.fotos||[])){ await storeDelete(vt.imovelId, 'predial:foto:'+f.id); }
     remove('vistorias', vt.id);
   };
 
-  const handleViewFoto = async (vtId, foto) => {
-    const key = vtId+':'+foto.id;
+  const handleViewFoto = async (vt, foto) => {
+    const key = vt.id+':'+foto.id;
     setBusyKey(key);
     try{
-      const raw = await storeGet('predial:foto:'+foto.id);
+      const raw = await storeGet(vt.imovelId, 'predial:foto:'+foto.id);
       if(!raw){ alert('Fotografia não encontrada.'); return; }
       const blob = base64ToBlob(raw, 'image/jpeg');
       const url = URL.createObjectURL(blob);
@@ -3974,7 +3987,7 @@ function VistoriasView({data, addOrEdit, remove, modal, setModal}){
                   {(vt.fotos||[]).length===0 ? <span style={{color:'var(--gray)', fontSize:12}}>Sem fotos</span> : (
                     <div style={{display:'flex', flexWrap:'wrap', gap:6}}>
                       {vt.fotos.map(f=>(
-                        <button key={f.id} className="icon-btn" disabled={busyKey===(vt.id+':'+f.id)} onClick={()=>handleViewFoto(vt.id, f)}>
+                        <button key={f.id} className="icon-btn" disabled={busyKey===(vt.id+':'+f.id)} onClick={()=>handleViewFoto(vt, f)}>
                           📷 {busyKey===(vt.id+':'+f.id) ? '…' : (f.nome.length>14 ? f.nome.slice(0,12)+'…' : f.nome)}
                         </button>
                       ))}
@@ -4126,7 +4139,7 @@ function DespesasView({data, addOrEdit, remove, modal, setModal, userEmail, user
         alert('O seu navegador não permite guardar anexos neste contexto. A despesa foi guardada sem comprovativo.');
       } else {
         try{
-          await storeSet('predial:anexo:despesa:'+formData.id, fileAction.base64);
+          await storeSet(formData.imovelId, 'predial:anexo:despesa:'+formData.id, fileAction.base64);
           updated = {...updated, temComprovativo:true, comprovativoNome:fileAction.nome, comprovativoTipo:fileAction.tipo};
         } catch(e){
           const detalhe = (e && e.name==='QuotaExceededError') ? 'o espaço de armazenamento do navegador está cheio' : ((e && e.message) || 'erro desconhecido');
@@ -4134,7 +4147,7 @@ function DespesasView({data, addOrEdit, remove, modal, setModal, userEmail, user
         }
       }
     } else if(fileAction && fileAction.type==='remove'){
-      await storeDelete('predial:anexo:despesa:'+formData.id);
+      await storeDelete(formData.imovelId, 'predial:anexo:despesa:'+formData.id);
       updated = {...updated, temComprovativo:false, comprovativoNome:'', comprovativoTipo:''};
     }
     addOrEdit('despesas', updated);
@@ -4142,14 +4155,14 @@ function DespesasView({data, addOrEdit, remove, modal, setModal, userEmail, user
   };
 
   const handleRemove = async (d) => {
-    if(d.temComprovativo) await storeDelete('predial:anexo:despesa:'+d.id);
+    if(d.temComprovativo) await storeDelete(d.imovelId, 'predial:anexo:despesa:'+d.id);
     remove('despesas', d.id);
   };
 
   const handleView = async (d) => {
     setBusyId(d.id);
     try{
-      const raw = await storeGet('predial:anexo:despesa:'+d.id);
+      const raw = await storeGet(d.imovelId, 'predial:anexo:despesa:'+d.id);
       if(!raw){ alert('Comprovativo não encontrado.'); return; }
       const blob = base64ToBlob(raw, d.comprovativoTipo);
       const url = URL.createObjectURL(blob);
@@ -4501,7 +4514,7 @@ function DocumentosView({data, addOrEdit, remove, modal, setModal}){
         alert('O seu navegador não permite guardar anexos neste contexto (ex: modo privado). O documento foi guardado sem o PDF.');
       } else {
         try{
-          await storeSet('predial:anexo:'+formData.id, fileAction.base64);
+          await storeSet(formData.imovelId, 'predial:anexo:'+formData.id, fileAction.base64);
           updated = {...updated, temAnexo:true, anexoNome:fileAction.nome, anexoTipo:fileAction.tipo};
         } catch(e){
           console.error('Falha ao guardar anexo:', e);
@@ -4512,7 +4525,7 @@ function DocumentosView({data, addOrEdit, remove, modal, setModal}){
         }
       }
     } else if(fileAction && fileAction.type==='remove'){
-      await storeDelete('predial:anexo:'+formData.id);
+      await storeDelete(formData.imovelId, 'predial:anexo:'+formData.id);
       updated = {...updated, temAnexo:false, anexoNome:'', anexoTipo:''};
     }
     addOrEdit('documentos', updated);
@@ -4522,7 +4535,7 @@ function DocumentosView({data, addOrEdit, remove, modal, setModal}){
   const handleView = async (doc) => {
     setBusyId(doc.id);
     try{
-      const raw = await storeGet('predial:anexo:'+doc.id);
+      const raw = await storeGet(doc.imovelId, 'predial:anexo:'+doc.id);
       if(!raw){ alert('Anexo não encontrado.'); return; }
       const blob = base64ToBlob(raw, doc.anexoTipo);
       const url = URL.createObjectURL(blob);
@@ -4537,7 +4550,7 @@ function DocumentosView({data, addOrEdit, remove, modal, setModal}){
 
   const handleRemove = async (doc) => {
     if(doc.temAnexo){
-      await storeDelete('predial:anexo:'+doc.id);
+      await storeDelete(doc.imovelId, 'predial:anexo:'+doc.id);
     }
     remove('documentos', doc.id);
   };
