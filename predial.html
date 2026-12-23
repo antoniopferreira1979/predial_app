@@ -886,7 +886,10 @@ function useAppData(userId, scopeUserId){
 
   const retry = () => setReloadKey(k => k + 1);
 
-  return [data, setData, loaded, syncError, retry];
+  // Todas as vistas recebem os vencimentos já de acordo com a regra do contrato.
+  const dataComVencimentos = useMemo(() => aplicarVencimentos(data), [data]);
+
+  return [dataComVencimentos, setData, loaded, syncError, retry];
 }
 
 /* ===== Normalização central de dados (consistência) ===== */
@@ -969,6 +972,16 @@ async function persistUpsert(key, item, userId){
   const limpo = normalizarRegisto(item);
   const { error } = await supabaseClient.from(table).upsert({ id: limpo.id, user_id: userId, data: limpo, updated_at: new Date().toISOString() });
   if(error) alert('Não foi possível guardar a alteração (' + error.message + '). Tente novamente.');
+}
+// Grava só se o id ainda não existir. Devolve true se criou o registo; nunca
+// altera um registo existente (mesmo pago ou apagado noutra sessão).
+async function persistInsertIfNew(key, item, userId){
+  const limpo = normalizarRegisto(item);
+  const { data: criados, error } = await supabaseClient.from(TABLE_MAP[key])
+    .upsert({ id: limpo.id, user_id: userId, data: limpo, updated_at: new Date().toISOString() }, { ignoreDuplicates: true })
+    .select('id');
+  if(error){ console.error('Renda não gerada:', error.message); return false; }
+  return (criados||[]).length>0;
 }
 async function persistDelete(key, id){
   const table = TABLE_MAP[key];
@@ -1058,6 +1071,62 @@ function quotaImovelNoContrato(c, imovelId){
 function nomesImoveisContrato(c, imoveis){
   return imoveisDoContrato(c).map(id => { const im = (imoveis||[]).find(i=>i.id===id); return im ? im.nome : '—'; }).join(' + ') || '—';
 }
+// ---- Momento de pagamento da renda ----
+// c.pagamentoRenda: 'anterior' = até dia 8 do mês anterior ao que a renda diz
+// respeito; 'proprio' = até dia 8 do próprio mês. Sem o campo (contratos antigos)
+// conta como 'anterior', que é a regra da generalidade dos contratos.
+const DIA_VENCIMENTO = '08';
+function rendaPagaNoMesAnterior(c){ return !c || c.pagamentoRenda!=='proprio'; }
+function somaMeses(anoMes, n){
+  const t = Number(anoMes.slice(0,4))*12 + Number(anoMes.slice(5,7)) - 1 + n;
+  return String(Math.floor(t/12)).padStart(4,'0') + '-' + String(t%12+1).padStart(2,'0');
+}
+// A renda do primeiro mês nunca vence antes de o contrato começar.
+function vencimentoRenda(contrato, mesRef){
+  if(!/^\d{4}-\d{2}$/.test(mesRef||'')) return '';
+  if(!rendaPagaNoMesAnterior(contrato)) return mesRef + '-' + DIA_VENCIMENTO;
+  const d = somaMeses(mesRef, -1) + '-' + DIA_VENCIMENTO;
+  const inicio = contrato && contrato.dataInicio;
+  return (inicio && d < inicio && inicio.slice(0,7) <= mesRef) ? inicio : d;
+}
+// Um vencimento é "automático" se for um dos que a app calcula; qualquer outra
+// data foi escolhida à mão e nunca é alterada.
+function vencimentoAutomatico(contrato, mesRef, data){
+  if(!data) return true;
+  return data === mesRef + '-' + DIA_VENCIMENTO
+    || data === vencimentoRenda({...(contrato||{}), pagamentoRenda:'anterior'}, mesRef)
+    || data === vencimentoRenda({pagamentoRenda:'anterior'}, mesRef);
+}
+// Ajusta só em memória: mudar a opção no contrato atualiza logo todos os
+// pagamentos, sem ter de os reescrever na base de dados.
+function aplicarVencimentos(data){
+  if(!data || !data.pagamentos || !data.contratos) return data;
+  const porId = new Map(data.contratos.map(c => [c.id, c]));
+  return {...data, pagamentos: data.pagamentos.map(p => {
+    const c = porId.get(p.contratoId);
+    const mes = normalizarMes(p.mesRef);
+    if(!c || !vencimentoAutomatico(c, mes, p.dataVencimento)) return p;
+    const d = vencimentoRenda(c, mes);
+    return (d && d!==p.dataVencimento) ? {...p, dataVencimento:d} : p;
+  })};
+}
+// Meses cuja renda já deve existir: o atual e, se for paga no mês anterior,
+// também o seguinte (desde que o contrato ainda esteja em vigor nesse mês).
+function mesesDeRendaAGerar(contrato, anoMes){
+  const seguinte = somaMeses(anoMes, 1);
+  const emVigor = !contrato.dataFim || contrato.dataFim >= seguinte + '-01';
+  return (rendaPagaNoMesAnterior(contrato) && emVigor) ? [anoMes, seguinte] : [anoMes];
+}
+// Id fixo por contrato e mês: duas sessões abertas não criam a mesma renda duas vezes.
+function novaRendaPendente(contrato, mesRef, atualizacoesRenda, notas){
+  return {
+    id: 'PG-auto-' + contrato.id + '-' + mesRef, contratoId: contrato.id, mesRef,
+    valorDevido: rendaNaData(contrato, atualizacoesRenda, mesRef),
+    dataVencimento: vencimentoRenda(contrato, mesRef),
+    dataPagamento: '', valorPago: '', notas,
+  };
+}
+
 // Renda em vigor num dado mês (AAAA-MM), com base nas atualizações registadas.
 function rendaNaData(contrato, atualizacoesRenda, mesRef){
   const ate = (mesRef||'9999-12') + '-31';
@@ -1387,8 +1456,9 @@ function MainApp({userId, userEmail, onSignOut, proprietarioDisponivel, onSwitch
   const autoGenRan = useRef(false);
 
   // No dia 1 (ou assim que a app abrir depois disso), gera automaticamente
-  // os pagamentos pendentes do mês para todos os contratos ativos, se ainda
-  // não existirem. Corre uma vez por sessão.
+  // os pagamentos pendentes para todos os contratos ativos, se ainda não
+  // existirem: os do mês e, nos contratos com renda paga no mês anterior,
+  // também os do mês seguinte. Corre uma vez por sessão.
   useEffect(() => {
     if(!loaded || !data || autoGenRan.current) return;
     autoGenRan.current = true;
@@ -1398,20 +1468,12 @@ function MainApp({userId, userEmail, onSignOut, proprietarioDisponivel, onSwitch
       const est = estadoContrato(c);
       return est.label==='Ativo' || est.label==='A Expirar';
     });
-    contratosAtivos.forEach(c => {
-      const jaExiste = data.pagamentos.some(p => p.contratoId===c.id && p.mesRef===anoMes);
-      if(!jaExiste){
-        const renda = rendaAtual(c.id, c.renda, data.atualizacoesRenda);
-        const novoPagamento = {
-          id: uid('PG'), contratoId: c.id, mesRef: anoMes,
-          valorDevido: renda, dataVencimento: anoMes + '-08',
-          dataPagamento: '', valorPago: '',
-          notas: 'Gerado automaticamente no início do mês',
-        };
-        update('pagamentos', list => [...list, novoPagamento]);
-        persistUpsert('pagamentos', novoPagamento, userId);
-      }
-    });
+    contratosAtivos.forEach(c => mesesDeRendaAGerar(c, anoMes).forEach(async mes => {
+      if(data.pagamentos.some(p => p.contratoId===c.id && normalizarMes(p.mesRef)===mes)) return;
+      const nova = novaRendaPendente(c, mes, data.atualizacoesRenda, 'Gerado automaticamente');
+      const criada = await persistInsertIfNew('pagamentos', nova, userId);
+      if(criada) update('pagamentos', list => list.some(p=>p.id===nova.id) ? list : [...list, nova]);
+    }));
   }, [loaded, data]);
 
   if(!loaded){
@@ -2862,7 +2924,7 @@ function avisoRescisaoInfo(c){
 }
 
 function ContratosView({data, addOrEdit, remove, modal, setModal}){
-  const empty = {id:'', imovelId:'', inquilinoId:'', dataInicio:'', dataFim:'', renda:'', caucao:'', caucaoEstado:'Ativa', caucaoData:'', caucaoValorDevolvido:'', caucaoMotivo:'', prazoAvisoRescisao:120, renovavel:false, periodoRenovacaoMeses:'', sujeitoRetencao:false, percentagemRetencao:'', rescindido:false, dataRescisao:'', motivoRescisao:'', temAnexoRescisao:false, anexoRescisaoNome:'', anexoRescisaoTipo:'', documentosAnexados:[], notas:''};
+  const empty = {id:'', imovelId:'', inquilinoId:'', dataInicio:'', dataFim:'', renda:'', caucao:'', caucaoEstado:'Ativa', caucaoData:'', caucaoValorDevolvido:'', caucaoMotivo:'', prazoAvisoRescisao:120, renovavel:false, periodoRenovacaoMeses:'', sujeitoRetencao:false, percentagemRetencao:'', pagamentoRenda:'anterior', rescindido:false, dataRescisao:'', motivoRescisao:'', temAnexoRescisao:false, anexoRescisaoNome:'', anexoRescisaoTipo:'', documentosAnexados:[], notas:''};
   const imovelNome = (id) => { const im = data.imoveis.find(i=>i.id===id); return im ? im.nome : '—'; };
   const inquilinoNome = (id) => { const iq = data.inquilinos.find(i=>i.id===id); return iq ? iq.nome : '—'; };
   const [expanded, setExpanded] = useState(null);
@@ -2908,7 +2970,8 @@ function ContratosView({data, addOrEdit, remove, modal, setModal}){
     setModal(null);
   };
 
-  // Gera o pagamento pendente do MÊS ATUAL para um contrato, se ainda não
+  // Gera o pagamento pendente do MÊS ATUAL (e do seguinte, se a renda for paga
+  // no mês anterior) para um contrato, se ainda não
   // existir e o contrato estiver ativo. Não preenche meses passados (decisão:
   // só a partir de hoje). Complementa o gerador automático do início do mês,
   // cobrindo contratos criados/renovados a meio do mês (que de outra forma só
@@ -2918,13 +2981,9 @@ function ContratosView({data, addOrEdit, remove, modal, setModal}){
     if(est.label!=='Ativo' && est.label!=='A Expirar') return;
     const hoje = new Date();
     const anoMes = hoje.getFullYear() + '-' + String(hoje.getMonth()+1).padStart(2,'0');
-    if(data.pagamentos.some(p=>p.contratoId===contrato.id && p.mesRef===anoMes)) return;
-    const renda = rendaAtual(contrato.id, contrato.renda, data.atualizacoesRenda);
-    addOrEdit('pagamentos', {
-      id: uid('PG'), contratoId: contrato.id, mesRef: anoMes,
-      valorDevido: renda, dataVencimento: anoMes + '-08',
-      dataPagamento: '', valorPago: '',
-      notas: 'Gerado ao criar/renovar o contrato',
+    mesesDeRendaAGerar(contrato, anoMes).forEach(mes => {
+      if(data.pagamentos.some(p=>p.contratoId===contrato.id && normalizarMes(p.mesRef)===mes)) return;
+      addOrEdit('pagamentos', novaRendaPendente(contrato, mes, data.atualizacoesRenda, 'Gerado ao criar/renovar o contrato'));
     });
   };
 
@@ -3028,6 +3087,8 @@ function ContratosView({data, addOrEdit, remove, modal, setModal}){
                           {c.prazoAvisoRescisao
                             ? <span>{c.prazoAvisoRescisao} dias antes do fim do contrato{aviso ? (' — limite: ' + fmtDate(aviso.dataLimiteISO)) : ''}</span>
                             : <span style={{color:'var(--gray)'}}>Não definido para este contrato.</span>}
+                          <br/>
+                          <span>Renda paga até dia 8 do {rendaPagaNoMesAnterior(c) ? 'mês anterior' : 'próprio mês'}</span>
                           <br/>
                           {c.sujeitoRetencao
                             ? <span>Sujeito a retenção na fonte de {(Number(c.percentagemRetencao||0)*100).toFixed(0)}%</span>
@@ -3277,6 +3338,12 @@ function ContratoForm({item, imoveis, inquilinos, onSave, onCancel}){
         <div className="field"><label>Data de início</label><input type="date" value={f.dataInicio} onChange={e=>set('dataInicio',e.target.value)} /></div>
         <div className="field"><label>Data de fim</label><input type="date" value={f.dataFim} onChange={e=>set('dataFim',e.target.value)} /></div>
         <div className="field"><label>Renda inicial (€) <span style={{color:'var(--rust)'}}>*</span></label><input type="number" value={f.renda} onChange={e=>set('renda',e.target.value)} /></div>
+        <div className="field full"><label>Pagamento da renda</label>
+          <select value={rendaPagaNoMesAnterior(f) ? 'anterior' : 'proprio'} onChange={e=>set('pagamentoRenda', e.target.value)}>
+            <option value="anterior">No mês anterior — até dia 8 do mês anterior ao que a renda diz respeito</option>
+            <option value="proprio">No próprio mês — até dia 8 do mês a que a renda diz respeito</option>
+          </select>
+        </div>
         <div className="field"><label>Caução (€)</label><input type="number" value={f.caucao} onChange={e=>set('caucao',e.target.value)} /></div>
         <div className="field"><label>Estado da caução</label>
           <select value={f.caucaoEstado || 'Ativa'} onChange={e=>set('caucaoEstado', e.target.value)}>
@@ -4002,7 +4069,7 @@ function ImportarRecibosAT({data, onConfirm, onCancel}){
       const somaQuotas = locs.reduce((s,id)=> s + quotaEm(c, id, g.mesRef+'-01'), 0);
       const valorPago = Math.round(((assumir && somaQuotas>0 && somaQuotas<0.999) ? somaValor/somaQuotas : somaValor)*100)/100;
       const dataPagamento = recibosAT.map(r=>r.dataRec||'').sort().slice(-1)[0] || '';
-      const base = g.existente || {id: uid('PG'), contratoId:c.id, mesRef:g.mesRef, valorDevido:g.devidoMes, dataVencimento:g.mesRef+'-08', notas:''};
+      const base = g.existente || {id: uid('PG'), contratoId:c.id, mesRef:g.mesRef, valorDevido:g.devidoMes, dataVencimento:vencimentoRenda(c, g.mesRef), notas:''};
       pagamentos.push({...base, valorPago, dataPagamento, recibosAT, assumidoOutros: assumir && somaQuotas>0 && somaQuotas<0.999, origem: base.origem || 'Importação AT'});
       if(g.existente) atualizar++; else criar++;
     });
@@ -4119,8 +4186,16 @@ function PagamentoForm({item, contratos, imoveis, atualizacoesRenda, proprietari
   const imovel = contrato ? imoveis.find(i=>i.id===contrato.imovelId) : null;
   const donos = imovel ? proprietariosAtuais(proprietarios, titularidades, imovel.id) : [];
 
+  // Preenche o vencimento pela regra do contrato, sem mexer numa data escrita à mão.
+  const comVencimento = (s, contratoId, mesRef) => {
+    const antes = contratos.find(x=>x.id===s.contratoId);
+    const manual = s.dataVencimento && !vencimentoAutomatico(antes, s.mesRef, s.dataVencimento);
+    const c = contratos.find(x=>x.id===contratoId);
+    return {...s, contratoId, mesRef, dataVencimento: (manual || !c) ? s.dataVencimento : vencimentoRenda(c, mesRef)};
+  };
+
   const onContratoChange = (contratoId) => {
-    set('contratoId', contratoId);
+    setF(s=>comVencimento(s, contratoId, s.mesRef));
     const c = contratos.find(x=>x.id===contratoId);
     if(c){
       const renda = rendaAtual(c.id, c.renda, atualizacoesRenda);
@@ -4138,7 +4213,7 @@ function PagamentoForm({item, contratos, imoveis, atualizacoesRenda, proprietari
             {contratos.map(c=><option key={c.id} value={c.id}>{label(c)}</option>)}
           </select>
         </div>
-        <div className="field"><label>Mês de referência <span style={{color:'var(--rust)'}}>*</span></label><input type="month" value={f.mesRef} onChange={e=>set('mesRef',e.target.value)} /></div>
+        <div className="field"><label>Mês de referência <span style={{color:'var(--rust)'}}>*</span></label><input type="month" value={f.mesRef} onChange={e=>{ const m = e.target.value; setF(s=>comVencimento(s, s.contratoId, m)); }} /></div>
         <div className="field">
           <label>Valor devido (€)</label>
           <input type="number" value={f.valorDevido} onChange={e=>{set('valorDevido',e.target.value); setAutoFilled(false);}} />
