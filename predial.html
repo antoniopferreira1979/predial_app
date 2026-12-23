@@ -1470,6 +1470,13 @@ function MainApp({userId, userEmail, onSignOut, proprietarioDisponivel, onSwitch
     });
     contratosAtivos.forEach(c => mesesDeRendaAGerar(c, anoMes).forEach(async mes => {
       if(data.pagamentos.some(p => p.contratoId===c.id && normalizarMes(p.mesRef)===mes)) return;
+      // Confirma na base de dados: outra sessão ou uma importação (recibos AT)
+      // pode já ter criado o pagamento deste mês com outro id. Se a consulta
+      // falhar, segue como antes (o id fixo evita duplicar rendas automáticas).
+      const { data: ja, error: eJa } = await supabaseClient.from('pagamentos').select('id')
+        .eq('contrato_id', c.id).like('data->>mesRef', mes + '%').not('apagado', 'is', true).limit(1);
+      if(eJa) console.warn('Verificação de renda existente falhou:', eJa.message);
+      else if(ja && ja.length) return;
       const nova = novaRendaPendente(c, mes, data.atualizacoesRenda, 'Gerado automaticamente');
       const criada = await persistInsertIfNew('pagamentos', nova, userId);
       if(criada) update('pagamentos', list => list.some(p=>p.id===nova.id) ? list : [...list, nova]);
